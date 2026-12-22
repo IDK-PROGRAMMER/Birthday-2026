@@ -280,7 +280,7 @@ const WORD_VERTEX_SHADER = `
     vV = aSurface.w;
     vPart = aColorPart.w;
     vPetalBrightness = 0.96 + hash(aShade.x + 41.0) * 0.08;
-    vWordBrightness = aShade.y;
+    vWordBrightness = aShade.y > 1.5 ? 1.0 : aShade.y;
     vFleck = aColorPart.w > 0.5 && aColorPart.w < 1.5 ? aShade.z : 0.0;
     vNormal = faceNormal;
     vVisibility = visible;
@@ -322,7 +322,6 @@ const WORD_FRAGMENT_SHADER = `
       color = mix(base, tip, smoothstep(0.02, 0.98, vU));
       color *= 0.72 + 0.28 * smoothstep(0.0, 0.45, vU);
       color *= vPetalBrightness * vWordBrightness;
-      color = mix(color, mix(vColor, whiteColor, 0.68) * 1.12, vFeatured);
     } else if (vPart < 1.5) {
       vec3 darkBrown = vColor * 0.58;
       vec3 fleckBrown = mix(vColor, whiteColor, 0.22);
