@@ -45,7 +45,7 @@ function App() {
   }
 
   if (screen === 'letter') {
-    return <LetterPage text={letterText} music={music} />;
+    return <LetterPage text={letterText} music={music} onBack={() => setScreen('home')} />;
   }
 
   return (
