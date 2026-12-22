@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   BufferGeometry,
   Color,
@@ -18,11 +17,13 @@ import {
   createSunflowerShape,
   getHeadDiameter,
   getHeadFrame,
-  getStemLength,
   PETALS,
-  stemPoint,
 } from '../lib/sunflowerShape';
 import { sunflowerProgress } from '../lib/sunflowerProgress';
+import {
+  getFlowerTwirlAngle,
+  sampleCameraPath,
+} from '../lib/sunflowerCamera';
 
 const PART_COLORS = {
   petal: '--color-sunflower-yellow',
@@ -33,23 +34,17 @@ const PART_COLORS = {
 };
 const WHITE_COLOR = '--color-white';
 const PETAL_POINT_COUNTS = [...Array(12).fill(529), ...Array(9).fill(528)];
-const ROTATION_SECONDS_PER_TURN = 60;
-const FLOWER_ROTATION_SPEED = (2 * Math.PI) / ROTATION_SECONDS_PER_TURN;
 const ASSEMBLY_SECONDS = 10.2;
 const BLOOM_START_SECONDS = 6;
 const BLOOM_DURATION_SECONDS = 4.2;
 const INSTANCED_ATTRIBUTE_SLOT_COUNT = 9;
-const CAMERA_BUILD_SECONDS = 2;
-const STEM_GROWTH_START_SECONDS = 2;
-const STEM_GROWTH_END_SECONDS = 5;
-const FINAL_FRAMING_START_SECONDS = 5;
-const FINAL_FRAMING_END_SECONDS = 6;
-const CAMERA_ELEVATION_RATIO = 0.15;
 let didLogVertexAttributeLimit = false;
-let flowerRotationRadians = 0;
+let animationClockSeconds = 0;
+let developmentTimeFrozen = false;
+let developmentTimeOverride = false;
 // eslint-disable-next-line react-refresh/only-export-components -- shared by camera framing checks
 export const FRAMING = {
-  headWidthFractionLaptop: 0.6,
+  headWidthFractionLaptop: 0.85,
   headWidthFractionPhone: 0.85,
 };
 // eslint-disable-next-line react-refresh/only-export-components -- shared by camera fit checks
@@ -78,6 +73,9 @@ const WORD_VERTEX_SHADER = `
   uniform vec4 petalAxes[21];
   uniform vec4 petalMotion[21];
   uniform vec4 petalShape[21];
+  uniform vec4 petalArc[21];
+  uniform vec3 headCenter;
+  uniform vec3 headNormal;
   uniform vec3 cameraPositionWorld;
   uniform vec3 cameraForward;
   uniform vec3 cameraRight;
@@ -141,12 +139,15 @@ const WORD_VERTEX_SHADER = `
   void main() {
     float instanceId = aPosition.w;
     float startTime = aShade.w;
-  float duration = min(2.0, max(0.35, 6.0 - startTime));
+    float flightEnd = aColorPart.w < 0.5 || (aColorPart.w > 0.5 && aColorPart.w < 1.5) || aColorPart.w > 3.5
+      ? 5.5
+      : 6.0;
+    float duration = min(2.0, max(0.35, flightEnd - startTime));
     float elapsed = progress * ${ASSEMBLY_SECONDS.toFixed(1)};
     float flightRaw = clamp((elapsed - startTime) / duration, 0.0, 1.0);
     float flight = flightRaw * flightRaw * (3.0 - 2.0 * flightRaw);
     float isPrelude = step(0.5, 1.0 - step(0.5, mod(instanceId, 17.0)));
-    float isHero = step(0.5, 1.0 - step(0.5, mod(instanceId, 500.0)));
+    float isHero = aColorPart.w > 0.5 && aColorPart.w < 3.5 ? aShade.z : 0.0;
     float isStarted = step(startTime, elapsed);
     float visible = max(isPrelude * (1.0 - isStarted), isStarted);
     vec3 finalLocal = aPosition.xyz;
@@ -157,37 +158,49 @@ const WORD_VERTEX_SHADER = `
     vec3 finalPosition = openPosition;
     vec3 finalTangent = aDirection;
     vec3 finalNormal = aNormal;
-    float wordWidth = 1.0;
     if (aColorPart.w < 0.5) {
       int petalIndex = int(aShade.x + 0.5);
       vec4 hingeData = petalHinges[petalIndex];
       vec4 axisData = petalAxes[petalIndex];
       vec4 shapeData = petalShape[petalIndex];
+      vec4 arcData = petalArc[petalIndex];
       float opening = petalProgress(petalIndex, aSurface.z, animationSeconds);
-      float currentAngle = petalAngleAt(petalIndex, aSurface.z, animationSeconds, time);
-      float angleDelta = currentAngle - petalMotion[petalIndex].y;
-      float across = aSurface.w * shapeData.y * pointedWidth(aSurface.z);
-      float twistAngle = shapeData.z * aSurface.z;
-      vec3 acrossOffset = vec3(
-        -sin(shapeData.w) * across * cos(twistAngle),
-        cos(shapeData.w) * across * cos(twistAngle),
-        across * sin(twistAngle)
-      );
-      vec3 centerLine = aPosition.xyz - acrossOffset;
-      vec3 narrowPosition = centerLine + acrossOffset * mix(0.45, 1.0, opening);
-      vec3 hinge = hingeData.xyz;
       vec3 axis = normalize(axisData.xyz);
-      vec3 rotatedOffset = rotateAroundAxis(narrowPosition - hinge, axis, angleDelta);
-      vec3 rotatedDirection = rotateAroundAxis(aDirection, axis, angleDelta);
-      vec3 rotatedNormal = rotateAroundAxis(aNormal, axis, angleDelta);
+      vec3 radial = normalize(cross(axis, headNormal));
+      float theta0 = petalAngleAt(petalIndex, aSurface.z, animationSeconds, time);
+      float arcLength = mix(shapeData.z, shapeData.x, opening);
+      float curvature = mix(arcData.y, arcData.z, opening);
+      float distanceAlong = aSurface.z * arcLength;
+      float phi = theta0 - curvature * distanceAlong;
+      float alongDistance;
+      float radialDistance;
+      if (abs(curvature) < 0.0001) {
+        alongDistance = distanceAlong * cos(theta0);
+        radialDistance = distanceAlong * sin(theta0);
+      } else {
+        alongDistance = (sin(theta0) - sin(phi)) / curvature;
+        radialDistance = (cos(phi) - cos(theta0)) / curvature;
+      }
+      float closedBaseRadius = shapeData.w;
+      float baseRadius = mix(closedBaseRadius, arcData.x, opening);
+      vec3 base = hingeData.xyz + radial * (baseRadius - arcData.x);
+      vec3 tangent = normalize(headNormal * cos(phi) + radial * sin(phi));
+      vec3 surfaceNormal = normalize(cross(tangent, axis));
+      float petalCount = hingeData.w < 0.5 ? 13.0 : 8.0;
+      float closedHalfWidth = min(shapeData.y * 0.45, 3.14159265 * closedBaseRadius / petalCount * 0.95);
+      float halfWidth = mix(closedHalfWidth, shapeData.y, opening);
+      float lateralDistance = aSurface.w * halfWidth * pointedWidth(aSurface.z);
+      vec3 arcCenter = base + headNormal * alongDistance + radial * radialDistance;
+      vec3 petalPosition = arcCenter + axis * lateralDistance;
       float layerOffset = hingeData.w < 0.5 ? 0.015 * 1.99 : 0.02 * 1.99;
-      finalPosition = (modelMatrix * vec4(hinge + rotatedOffset + rotatedNormal * layerOffset, 1.0)).xyz;
-      finalTangent = rotatedDirection;
-      finalNormal = rotatedNormal;
-      wordWidth = mix(0.45, 1.0, opening);
+      finalPosition = (modelMatrix * vec4(petalPosition + surfaceNormal * layerOffset, 1.0)).xyz;
+      finalTangent = tangent;
+      finalNormal = surfaceNormal;
     } else if (aColorPart.w > 0.5 && aColorPart.w < 1.5) {
-      vec3 discClosedPosition = vec3(aPosition.x * 0.15, 0.55 + aPosition.y * 0.15, aPosition.y * 0.15);
-      vec3 discLocalPosition = mix(discClosedPosition, aPosition.xyz, discProgress) * mix(0.85, 1.0, discProgress);
+      vec3 discOffset = aPosition.xyz - headCenter;
+      vec3 discTangentOffset = discOffset - headNormal * dot(discOffset, headNormal);
+      vec3 discClosedPosition = headCenter - headNormal * 0.14 + discTangentOffset * 0.12;
+      vec3 discLocalPosition = mix(discClosedPosition, aPosition.xyz, discProgress);
       finalPosition = (modelMatrix * vec4(discLocalPosition, 1.0)).xyz;
       finalTangent = mix(aClosedDirection, aDirection, discProgress);
       finalNormal = mix(aClosedNormal, aNormal, discProgress);
@@ -219,11 +232,44 @@ const WORD_VERTEX_SHADER = `
     vec3 tangentBlend = tangentCandidate - faceNormal * dot(tangentCandidate, faceNormal);
     if (dot(tangentBlend, tangentBlend) < 0.0001) tangentBlend = cross(faceNormal, cameraUp);
     vec3 tangent = normalize(tangentBlend);
+    if (aColorPart.w > 1.5 && aColorPart.w < 3.5) {
+      vec3 viewer = -cameraForward;
+      vec3 projectedViewer = viewer - tangent * dot(viewer, tangent);
+      vec3 projectedNormal = faceNormal - tangent * dot(faceNormal, tangent);
+      if (dot(projectedViewer, projectedViewer) > 0.0001 && dot(projectedNormal, projectedNormal) > 0.0001) {
+        projectedViewer = normalize(projectedViewer);
+        projectedNormal = normalize(projectedNormal);
+        if (dot(projectedNormal, projectedViewer) < 0.0) projectedNormal = -projectedNormal;
+        float facingAngle = acos(clamp(dot(projectedNormal, projectedViewer), -1.0, 1.0));
+        if (facingAngle > 1.04719755) {
+          float turn = sign(dot(cross(projectedNormal, projectedViewer), tangent));
+          faceNormal = rotateAroundAxis(projectedNormal, tangent, turn * (facingAngle - 1.04719755));
+        } else {
+          faceNormal = projectedNormal;
+        }
+      }
+    }
     vec3 across = normalize(cross(faceNormal, tangent));
-    float normalScale = mix(1.4, 4.0 + hash(instanceId + 173.0) * 4.0, isHero) * (1.0 - flight) + flight;
+    float heroGrow = smoothstep(2.0, 3.0, elapsed);
+    float heroFade = 1.0 - smoothstep(9.5, 11.0, elapsed);
+    float heroAmount = isHero * heroGrow * heroFade;
+    float heroScatter = isHero * (1.0 - flight);
+    float heroScale = 5.0 + hash(instanceId + 173.0) * 3.0;
+    float normalScale = mix(1.0, heroScale, max(heroAmount, heroScatter));
+    vec3 heroLift = finalNormal * (0.01 + hash(instanceId + 239.0) * 0.02) * heroAmount;
+    vec3 heroCenter = mix(flightPosition, finalPosition + heroLift, flight);
+    if (heroAmount > 0.0) {
+      vec3 heroNormal = mix(faceNormal, -cameraForward, heroAmount);
+      faceNormal = dot(heroNormal, heroNormal) > 0.0001 ? normalize(heroNormal) : -cameraForward;
+      vec3 cameraTangent = cameraRight - faceNormal * dot(cameraRight, faceNormal);
+      if (dot(cameraTangent, cameraTangent) > 0.0001) {
+        vec3 heroTangent = mix(tangent, normalize(cameraTangent), heroAmount);
+        if (dot(heroTangent, heroTangent) > 0.0001) tangent = normalize(heroTangent);
+      }
+      across = normalize(cross(faceNormal, tangent));
+    }
     vec2 localPosition = position.xy * aSurface.xy * normalScale;
-    if (aColorPart.w < 0.5) localPosition.y *= wordWidth;
-    vec3 wordPosition = flightPosition + tangent * localPosition.x + across * localPosition.y;
+    vec3 wordPosition = heroCenter + tangent * localPosition.x + across * localPosition.y;
     vAtlasUv = aAtlasRect.xy + uv * aAtlasRect.zw;
     vColor = aColorPart.rgb;
     vU = aSurface.z;
@@ -231,10 +277,10 @@ const WORD_VERTEX_SHADER = `
     vPart = aColorPart.w;
     vPetalBrightness = 0.96 + hash(aShade.x + 41.0) * 0.08;
     vWordBrightness = aShade.y;
-    vFleck = aShade.z;
+    vFleck = aColorPart.w > 0.5 && aColorPart.w < 1.5 ? aShade.z : 0.0;
     vNormal = faceNormal;
     vVisibility = visible;
-    vGlow = (1.0 - flight) * (0.65 + isHero * 0.85);
+    vGlow = min(1.0, (1.0 - flight) * 0.65 + max(heroAmount, heroScatter) * 0.35);
     gl_Position = projectionMatrix * viewMatrix * vec4(wordPosition, 1.0);
   }
 `;
@@ -368,64 +414,20 @@ function FlowerAttributeDiagnostics() {
 }
 
 function FlowerCamera() {
-  const { camera, gl } = useThree();
-  const controlsRef = useRef(null);
+  const { camera } = useThree();
   const { size } = useThree();
-  const aspect = size.width / Math.max(size.height, 1);
-  const finalDistance = getFramingDistance(aspect, size.width <= 768);
-  const headCenter = useMemo(() => new Vector3(...Object.values(getHeadFrame().center)), []);
-  const cameraOffset = useMemo(() => new Vector3(0, CAMERA_ELEVATION_RATIO, 1).normalize(), []);
-
-  useEffect(() => {
-    camera.position.copy(headCenter).addScaledVector(cameraOffset, finalDistance * 1.3);
-    const controls = new OrbitControls(camera, gl.domElement);
-    controls.target.copy(headCenter);
-    controls.enableRotate = false;
-    controls.enablePan = false;
-    controls.enableZoom = true;
-    controls.enableDamping = true;
-    controls.minDistance = 2.5;
-    controls.maxDistance = finalDistance * 1.5;
-    controls.zoomSpeed = 0.7;
-    controls.update();
-    controlsRef.current = controls;
-
-    return () => {
-      controls.dispose();
-      controlsRef.current = null;
-    };
-  }, [camera, cameraOffset, finalDistance, gl, headCenter]);
-
-  useFrame((_, delta) => {
-    if (!controlsRef.current) return;
-    const controls = controlsRef.current;
-    const elapsed = sunflowerProgress.current * ASSEMBLY_SECONDS;
-    const currentHeadCenter = rotateAroundWorldY(headCenter, flowerRotationRadians);
-    let target = currentHeadCenter;
-    let distance = finalDistance;
-
-    if (elapsed <= CAMERA_BUILD_SECONDS) {
-      const progress = smoothCameraProgress(elapsed / CAMERA_BUILD_SECONDS);
-      distance = finalDistance * (1.3 - 0.3 * progress);
-    } else if (elapsed <= STEM_GROWTH_END_SECONDS) {
-      const growthProgress = clampCameraProgress(
-        (elapsed - STEM_GROWTH_START_SECONDS) / (STEM_GROWTH_END_SECONDS - STEM_GROWTH_START_SECONDS),
-      );
-      target = rotateAroundWorldY(new Vector3(...Object.values(stemPoint(growthProgress))), flowerRotationRadians);
-      const growthHeight = Math.max(stemPoint(growthProgress).y, getStemLength() * 0.06);
-      distance = growthHeight / (2 * Math.tan((camera.fov * Math.PI) / 360) * 0.7);
-    } else if (elapsed < FINAL_FRAMING_END_SECONDS) {
-      const transition = smoothCameraProgress(
-        (elapsed - FINAL_FRAMING_START_SECONDS) / (FINAL_FRAMING_END_SECONDS - FINAL_FRAMING_START_SECONDS),
-      );
-      const fullStemDistance = stemPoint(1).y
-        / (2 * Math.tan((camera.fov * Math.PI) / 360) * 0.7);
-      distance = fullStemDistance + (finalDistance - fullStemDistance) * transition;
-    }
-
-    controls.target.copy(target);
-    camera.position.copy(target).addScaledVector(cameraOffset, distance);
-    controlsRef.current.update();
+  useFrame(() => {
+    const reducedMotion = !developmentTimeOverride
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const cameraTime = reducedMotion ? 18 : animationClockSeconds;
+    const path = sampleCameraPath(
+      cameraTime,
+      size.width / Math.max(size.height, 1),
+      animationClockSeconds,
+    );
+    camera.position.set(path.position.x, path.position.y, path.position.z);
+    camera.lookAt(path.lookAt.x, path.lookAt.y, path.lookAt.z);
+    camera.updateMatrixWorld();
   });
   return null;
 }
@@ -434,6 +436,7 @@ function FlowerWords({ atlas }) {
   const points = useMemo(() => createSunflowerShape(), []);
   const geometry = useMemo(() => createWordGeometry(points, atlas.phrases), [atlas, points]);
   const themeColors = useMemo(() => getThemeColors(), []);
+  const headFrame = useMemo(() => getHeadFrame(), []);
   const cameraVectors = useMemo(() => ({
     position: new Vector3(),
     forward: new Vector3(),
@@ -447,7 +450,12 @@ function FlowerWords({ atlas }) {
     petalMotion: PETALS.map(({ closedAngle, openAngle, delay, speed }) => (
       new Vector4(closedAngle, openAngle, delay, speed)
     )),
-    petalShape: PETALS.map(({ length, width, twist, angle }) => new Vector4(length, width, twist, angle)),
+    petalShape: PETALS.map(({ length, width, closedLength, closedBaseRadius }) => (
+      new Vector4(length, width, closedLength, closedBaseRadius)
+    )),
+    petalArc: PETALS.map(({ openBaseRadius, closedKappa, openKappa }) => (
+      new Vector4(openBaseRadius, closedKappa, openKappa, 0)
+    )),
   }), []);
   const material = useMemo(() => new ShaderMaterial({
     uniforms: {
@@ -455,6 +463,8 @@ function FlowerWords({ atlas }) {
       progress: { value: 0 },
       time: { value: 0 },
       bloom: { value: 0 },
+      headCenter: { value: new Vector3(headFrame.center.x, headFrame.center.y, headFrame.center.z) },
+      headNormal: { value: new Vector3(headFrame.normal.x, headFrame.normal.y, headFrame.normal.z) },
       ...Object.fromEntries(Object.entries(petalUniforms).map(([name, value]) => [name, { value }])),
       whiteColor: { value: themeColors.white },
       brownColor: { value: themeColors.disc },
@@ -470,7 +480,7 @@ function FlowerWords({ atlas }) {
     depthWrite: true,
     depthFunc: LessDepth,
     side: DoubleSide,
-  }), [atlas, cameraVectors, petalUniforms, themeColors]);
+  }), [atlas, cameraVectors, headFrame, petalUniforms, themeColors]);
   const { camera, size } = useThree();
   const group = useRef(null);
   const materialRef = useRef(null);
@@ -484,11 +494,11 @@ function FlowerWords({ atlas }) {
     material.dispose();
   }, [geometry, material]);
 
-  useFrame((_, delta) => {
+  useFrame(() => {
     if (materialRef.current) {
       const uniforms = materialRef.current.uniforms;
       uniforms.progress.value = sunflowerProgress.current;
-      uniforms.time.value += delta;
+      uniforms.time.value = animationClockSeconds;
       const elapsed = sunflowerProgress.current * ASSEMBLY_SECONDS;
       uniforms.bloom.value = Math.max(0, Math.min(1,
         (elapsed - BLOOM_START_SECONDS) / BLOOM_DURATION_SECONDS));
@@ -499,8 +509,7 @@ function FlowerWords({ atlas }) {
       const viewHeight = 2 * Math.tan((camera.fov * Math.PI) / 360) * 8;
       cameraVectors.viewSize.set(viewHeight * (size.width / size.height), viewHeight, 0);
     }
-    flowerRotationRadians += delta * FLOWER_ROTATION_SPEED;
-    if (group.current) group.current.rotation.y = flowerRotationRadians;
+    if (group.current) group.current.rotation.y = getFlowerTwirlAngle(animationClockSeconds);
   });
 
   return (
@@ -517,15 +526,30 @@ function AssemblyProgressDriver() {
   useEffect(() => {
     const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
     motionPreferenceRef.current = motionPreference;
-    elapsedRef.current = 0;
-    sunflowerProgress.current = motionPreference.matches ? 1 : 0;
+    const developmentClock = getDevelopmentClock(window.location.search, import.meta.env.DEV);
+    developmentTimeOverride = developmentClock !== null;
+    developmentTimeFrozen = developmentClock?.frozen ?? false;
+    elapsedRef.current = developmentClock
+      ? developmentClock.startSeconds
+      : motionPreference.matches
+        ? ASSEMBLY_SECONDS
+        : 0;
+    animationClockSeconds = elapsedRef.current;
+    sunflowerProgress.current = developmentClock
+      ? Math.min(1, elapsedRef.current / ASSEMBLY_SECONDS)
+      : motionPreference.matches
+        ? 1
+        : Math.min(1, elapsedRef.current / ASSEMBLY_SECONDS);
 
     function handleMotionChange(event) {
+      if (developmentTimeOverride) return;
       if (event.matches) {
         elapsedRef.current = ASSEMBLY_SECONDS;
+        animationClockSeconds = ASSEMBLY_SECONDS;
         sunflowerProgress.current = 1;
       } else {
         elapsedRef.current = 0;
+        animationClockSeconds = 0;
         sunflowerProgress.current = 0;
       }
     }
@@ -535,12 +559,15 @@ function AssemblyProgressDriver() {
   }, []);
 
   useFrame((_, delta) => {
-    if (motionPreferenceRef.current?.matches) {
+    if (developmentTimeFrozen) return;
+    if (motionPreferenceRef.current?.matches && !developmentTimeOverride) {
       sunflowerProgress.current = 1;
+      animationClockSeconds = ASSEMBLY_SECONDS;
       return;
     }
-    elapsedRef.current = Math.min(ASSEMBLY_SECONDS, elapsedRef.current + delta);
-    sunflowerProgress.current = elapsedRef.current / ASSEMBLY_SECONDS;
+    elapsedRef.current += delta;
+    animationClockSeconds = elapsedRef.current;
+    sunflowerProgress.current = Math.min(1, elapsedRef.current / ASSEMBLY_SECONDS);
   });
 
   return null;
@@ -561,8 +588,8 @@ function DriftingStars() {
     materialRef.current = material;
   }, [material]);
 
-  useFrame(({ clock }) => {
-    if (materialRef.current) materialRef.current.uniforms.time.value = clock.elapsedTime;
+  useFrame(() => {
+    if (materialRef.current) materialRef.current.uniforms.time.value = animationClockSeconds;
   });
 
   useEffect(() => () => {
@@ -600,6 +627,7 @@ export function createWordGeometry(points, atlasPhrases) {
   const colorParts = new Float32Array(points.length * 4);
   const shades = new Float32Array(points.length * 4);
   const themeColors = getThemeColors();
+  const heroIndices = selectHeroIndices(points);
 
   points.forEach((point, index) => {
     const phrase = atlasPhrases[point.language];
@@ -621,7 +649,9 @@ export function createWordGeometry(points, atlasPhrases) {
     shades.set([
       point.part === 'petal' ? point.petalNumber : -1,
       0.96 + stableVariation(index + 107) * 0.08,
-      point.part === 'disc' && stableVariation(index + 821) > 0.79 ? 1 : 0,
+      point.part === 'disc'
+        ? stableVariation(index + 821) > 0.79 ? 1 : 0
+        : heroIndices.has(index) ? 1 : 0,
       point.startTime,
     ], index * 4);
   });
@@ -642,9 +672,51 @@ export function createWordGeometry(points, atlasPhrases) {
 function calculateWordSize(point, phrase) {
   const areaPerPoint = getSurfaceAreaPerPoint(point);
   const targetArea = areaPerPoint * 0.65;
-  const phraseAspect = Math.max(1, phrase.width / phrase.height);
+  const phraseAspect = phrase.width / phrase.height;
   const width = Math.sqrt(targetArea * phraseAspect);
   return { width, height: width / phraseAspect };
+}
+
+function selectHeroIndices(points) {
+  const random = createSeededRandom(0x51f10e);
+  const groups = new Map();
+  points.forEach((point, index) => {
+    if (point.part === 'disc' || point.part === 'sepal') return;
+    const groupName = point.part === 'petal'
+      ? `petal-${point.petalNumber}`
+      : point.part === 'leaf'
+        ? `leaf-${point.leafNumber}`
+        : point.part;
+    if (!groups.has(groupName)) groups.set(groupName, []);
+    groups.get(groupName).push({ index, score: random() });
+  });
+
+  const heroes = new Set();
+  for (const [groupName, candidates] of groups) {
+    const requestedCount = groupName.startsWith('petal-')
+      ? 11
+      : groupName === 'stem'
+        ? 69
+        : groupName === 'leaf-2'
+          ? 34
+          : groupName.startsWith('leaf-')
+            ? 33
+            : 0;
+    candidates.sort((first, second) => first.score - second.score);
+    candidates.slice(0, requestedCount).forEach(({ index }) => heroes.add(index));
+  }
+  return heroes;
+}
+
+function createSeededRandom(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state += 0x6d2b79f5;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 // eslint-disable-next-line react-refresh/only-export-components -- shared by camera framing checks
@@ -658,23 +730,13 @@ export function getFramingWidthFraction(aspect, distance, headWidth = getHeadDia
   return headWidth / (2 * Math.tan((fov * Math.PI) / 360) * aspect * distance);
 }
 
-function rotateAroundWorldY(point, angle) {
-  const cosine = Math.cos(angle);
-  const sine = Math.sin(angle);
-  return new Vector3(
-    point.x * cosine + point.z * sine,
-    point.y,
-    -point.x * sine + point.z * cosine,
-  );
-}
-
-function smoothCameraProgress(value) {
-  const clamped = clampCameraProgress(value);
-  return clamped * clamped * (3 - 2 * clamped);
-}
-
-function clampCameraProgress(value) {
-  return Math.min(1, Math.max(0, value));
+// eslint-disable-next-line react-refresh/only-export-components -- development clock behavior tests
+export function getDevelopmentClock(search, isDevelopment) {
+  if (!isDevelopment) return null;
+  const params = new URLSearchParams(search);
+  const startSeconds = params.has('t') ? Number(params.get('t')) : Number.NaN;
+  if (!Number.isFinite(startSeconds) || startSeconds < 0) return null;
+  return { startSeconds, frozen: !params.has('play') };
 }
 
 function setInstanceAttribute(geometry, name, values, itemSize) {

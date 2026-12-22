@@ -13,8 +13,8 @@ import {
   getHeadFrame,
   getStemLength,
   getPetalAngleAt,
+  evaluatePetalArc,
   PETALS,
-  rotatePointAroundHinge,
   stemPoint,
   stemTangent,
   STEM_BEND,
@@ -54,8 +54,8 @@ test('stages arrivals from the bottom of the stem through leaves, disc and petal
   expect(lowestLeaf.startTime).toBeCloseTo(3.5, 1);
   expect(highestLeaf.startTime).toBeCloseTo(4.5, 1);
   expect(Math.min(...disc.map(({ startTime }) => startTime))).toBeGreaterThan(4.2);
-  expect(Math.min(...petals.map(({ startTime }) => startTime))).toBeGreaterThan(4.5);
-  expect(Math.max(...petals.map(({ startTime }) => startTime))).toBeLessThanOrEqual(6);
+  expect(Math.min(...petals.map(({ startTime }) => startTime))).toBeGreaterThan(4.4);
+  expect(Math.max(...petals.map(({ startTime }) => startTime))).toBeLessThanOrEqual(5.1);
 });
 
 test('builds a continuous arcing stem with the configured neck tangent', () => {
@@ -112,6 +112,38 @@ test('centres the head back on the stem neck and aims its disc normal outward an
   expect(PETALS.every(({ hinge }) => Number.isFinite(hinge.x + hinge.y + hinge.z))).toBe(true);
 });
 
+test('curved closed petals form a centred bud with tips near the head axis', () => {
+  const headFrame = getHeadFrame();
+  const stemTop = stemPoint(1);
+  const headRadius = getHeadDiameter() / 2;
+  let closedRadius = 0;
+
+  PETALS.forEach((petal) => {
+    const radialOffset = subtract(petal.hinge, headFrame.center);
+    const radialLength = Math.hypot(radialOffset.x, radialOffset.y, radialOffset.z);
+    const radial = scale(radialOffset, 1 / radialLength);
+    const base = add(petal.hinge, scale(radial, petal.closedBaseRadius - petal.openBaseRadius));
+    for (let sample = 0; sample <= 20; sample += 1) {
+      const distance = petal.closedLength * sample / 20;
+      const center = evaluatePetalArc(base, headFrame.normal, radial, petal.closedAngle, petal.closedKappa, distance);
+      closedRadius = Math.max(closedRadius, distanceFromAxis(center, headFrame.center, headFrame.normal));
+    }
+    const tip = evaluatePetalArc(base, headFrame.normal, radial, petal.closedAngle, petal.closedKappa, petal.closedLength);
+    const tipRadius = distanceFromAxis(tip, headFrame.center, headFrame.normal);
+    expect(tipRadius / headRadius, `petal ${petal.petalNumber} tip radius`).toBeLessThan(petal.layer === 'outer' ? 0.2 : 0.03);
+  });
+
+  const budWidthFraction = (closedRadius * 2) / getHeadDiameter();
+  expect(budWidthFraction).toBeGreaterThanOrEqual(0.3);
+  expect(budWidthFraction).toBeLessThanOrEqual(0.5);
+  expect(Math.hypot(
+    headFrame.center.x - stemTop.x,
+    headFrame.center.y - stemTop.y,
+    headFrame.center.z - stemTop.z,
+  )).toBeLessThan(headRadius * 0.05);
+  expect(PETALS.every(({ closedAngle }) => Number.isFinite(closedAngle) && closedAngle > 0)).toBe(true);
+});
+
 test('attaches leaf bases to the curved stem', () => {
   const points = createSunflowerShape(42);
   const stemPoints = points.filter(({ part }) => part === 'stem');
@@ -130,36 +162,51 @@ test('attaches leaf bases to the curved stem', () => {
 test('has unit hinge axes and deterministic petal data', () => {
   expect(PETALS).toHaveLength(21);
   expect(PETALS.every(({ axis }) => Math.abs(Math.hypot(axis.x, axis.y, axis.z) - 1) < 1e-10)).toBe(true);
+  expect(PETALS.filter(({ layer }) => layer === 'outer').every(({ closedAngle, delay }) => (
+    Math.abs(closedAngle * 180 / Math.PI - 30) < 1e-8 && delay >= 6.05
+  ))).toBe(true);
+  expect(PETALS.filter(({ layer }) => layer === 'inner').every(({ closedAngle, delay }) => (
+    Math.abs(closedAngle * 180 / Math.PI - 15) < 1e-8 && delay >= 6.05
+  ))).toBe(true);
   expect(createPetalData(91)).toEqual(createPetalData(91));
   expect(createPetalData(91)).not.toEqual(createPetalData(92));
 });
 
-test('hinge rotation preserves a point distance from its hinge', () => {
-  const petal = PETALS[0];
-  const point = { x: 1.7, y: 0.8, z: 0.2 };
-  const rotated = rotatePointAroundHinge(point, petal.hinge, petal.axis, 0.73);
-  const distance = (value) => Math.hypot(value.x - petal.hinge.x, value.y - petal.hinge.y, value.z - petal.hinge.z);
-
-  expect(distance(rotated)).toBeCloseTo(distance(point), 10);
+test('petal arc approaches the straight-line formula when curvature is tiny', () => {
+  const axis = { x: 0, y: 1, z: 0 };
+  const radial = { x: 1, y: 0, z: 0 };
+  const base = { x: 0, y: 0, z: 0 };
+  const angle = 0.42;
+  const distance = 0.7;
+  const curved = evaluatePetalArc(base, axis, radial, angle, 0.00001, distance);
+  const straight = add(scale(axis, distance * Math.cos(angle)), scale(radial, distance * Math.sin(angle)));
+  expect(Math.hypot(curved.x - straight.x, curved.y - straight.y, curved.z - straight.z)).toBeLessThan(0.00001);
 });
 
-test('each petal tip moves farther from the disc axis as it opens', () => {
-  const points = createSunflowerShape(1).filter(({ part }) => part === 'petal');
-
+test('closed petal widths fit within their layer ring spacing', () => {
   PETALS.forEach((petal) => {
-    const tip = points.filter(({ petalNumber }) => petalNumber === petal.petalNumber)
-      .reduce((farthest, point) => (point.u > farthest.u ? point : farthest));
-    const closedTip = rotatePointAroundHinge(
-      tip.position,
-      petal.hinge,
-      petal.axis,
-      petal.closedAngle - petal.openAngle,
-    );
-    const headFrame = getHeadFrame();
-    const openDistance = distanceFromAxis(tip.position, headFrame.center, headFrame.normal);
-    const closedDistance = distanceFromAxis(closedTip, headFrame.center, headFrame.normal);
+    const count = petal.layer === 'outer' ? 13 : 8;
+    const share = (2 * Math.PI * petal.closedBaseRadius) / count;
+    const halfWidth = Math.min(petal.width * 0.45, share * 0.475);
+    expect(halfWidth * 2, `petal ${petal.petalNumber}`).toBeLessThan(share);
+  });
+});
 
-    expect(closedDistance, `petal ${petal.petalNumber}`).toBeLessThan(openDistance);
+test('closed inner petals remain at least two percent of the head radius inside outer petals', () => {
+  const outerPetals = PETALS.filter(({ layer }) => layer === 'outer');
+  const innerPetals = PETALS.filter(({ layer }) => layer === 'inner');
+  const headRadius = getHeadDiameter() / 2;
+
+  innerPetals.forEach((inner) => {
+    outerPetals.forEach((outer) => {
+      const sharedHeight = Math.min(petalArcPoint(inner, inner.closedLength).height, petalArcPoint(outer, outer.closedLength).height);
+      for (let sample = 0; sample <= 20; sample += 1) {
+        const height = sharedHeight * sample / 20;
+        const outerRadius = radiusAtHeight(outer, height);
+        const innerRadius = radiusAtHeight(inner, height);
+        expect(outerRadius - innerRadius).toBeGreaterThanOrEqual(headRadius * 0.02 - 1e-8);
+      }
+    });
   });
 });
 
@@ -177,32 +224,35 @@ test('keeps a six degree inner-to-outer angle gap at 50 bloom times', () => {
   }
 });
 
-test('fits every rotation angle inside the phone camera view', () => {
-  const points = createSunflowerShape();
-  const aspect = 390 / 844;
-  const camera = new PerspectiveCamera(SUNFLOWER_CAMERA.fov, aspect, SUNFLOWER_CAMERA.near, SUNFLOWER_CAMERA.far);
-  camera.position.fromArray(SUNFLOWER_CAMERA.position);
-  camera.lookAt(...SUNFLOWER_CAMERA.target);
-  camera.updateProjectionMatrix();
-  camera.updateMatrixWorld();
+test('sets the requested laptop and phone head framing', () => {
+  const laptopAspect = 16 / 9;
+  const phoneAspect = 390 / 844;
+  const laptopDistance = getFramingDistance(laptopAspect, false);
+  const phoneDistance = getFramingDistance(phoneAspect, true);
 
-  const target = new Vector3(...SUNFLOWER_CAMERA.target);
-  const cameraDistance = camera.position.distanceTo(target);
-  const viewportHeight = 2 * Math.tan((SUNFLOWER_CAMERA.fov * Math.PI) / 360) * cameraDistance;
-  const scale = getFlowerScale(viewportHeight * aspect, viewportHeight, points);
+  expect(getFramingWidthFraction(laptopAspect, laptopDistance)).toBeCloseTo(FRAMING.headWidthFractionLaptop, 5);
+  expect(getFramingWidthFraction(phoneAspect, phoneDistance)).toBeCloseTo(FRAMING.headWidthFractionPhone, 5);
+  expect(phoneDistance).toBeGreaterThan(laptopDistance);
+});
+
+test('keeps the head inside the phone view through eight twirl angles', () => {
+  const points = createSunflowerShape().filter(({ part }) => ['petal', 'disc', 'sepal'].includes(part));
+  const headCenter = getHeadFrame().center;
+  const aspect = 390 / 844;
+  const distance = getFramingDistance(aspect, true);
+  const cameraOffset = new Vector3(0, 0.15, 1).normalize().multiplyScalar(distance);
 
   for (let sample = 0; sample < 8; sample += 1) {
     const angle = (sample / 8) * Math.PI * 2;
     const cosine = Math.cos(angle);
     const sine = Math.sin(angle);
-    const projectedPoints = points.map(({ position }) => {
-      const rotated = new Vector3(
-        (position.x * cosine + position.z * sine) * scale,
-        position.y * scale,
-        (-position.x * sine + position.z * cosine) * scale,
-      );
-      return rotated.project(camera);
-    });
+    const target = rotateAroundY(headCenter, cosine, sine);
+    const camera = new PerspectiveCamera(SUNFLOWER_CAMERA.fov, aspect, SUNFLOWER_CAMERA.near, SUNFLOWER_CAMERA.far);
+    camera.position.copy(target).add(cameraOffset);
+    camera.lookAt(target);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    const projectedPoints = points.map(({ position }) => rotateAroundY(position, cosine, sine).project(camera));
     expect(projectedPoints.every(({ x, y, z }) => (
       x >= -1 && x <= 1 && y >= -1 && y <= 1 && z >= -1 && z <= 1
     )), `rotation sample ${sample}`).toBe(true);
@@ -270,4 +320,43 @@ function distanceFromAxis(point, center, axis) {
     offset.y - axis.y * projection,
     offset.z - axis.z * projection,
   );
+}
+
+function rotateAroundY(point, cosine, sine) {
+  return new Vector3(
+    point.x * cosine + point.z * sine,
+    point.y,
+    -point.x * sine + point.z * cosine,
+  );
+}
+
+function subtract(first, second) {
+  return { x: first.x - second.x, y: first.y - second.y, z: first.z - second.z };
+}
+
+function add(first, second) {
+  return { x: first.x + second.x, y: first.y + second.y, z: first.z + second.z };
+}
+
+function scale(vector, amount) {
+  return { x: vector.x * amount, y: vector.y * amount, z: vector.z * amount };
+}
+
+function petalArcPoint(petal, distance) {
+  const angle = petal.closedAngle - petal.closedKappa * distance;
+  return {
+    height: (Math.sin(petal.closedAngle) - Math.sin(angle)) / petal.closedKappa,
+    radius: petal.closedBaseRadius + (Math.cos(angle) - Math.cos(petal.closedAngle)) / petal.closedKappa,
+  };
+}
+
+function radiusAtHeight(petal, height) {
+  let low = 0;
+  let high = petal.closedLength;
+  for (let sample = 0; sample < 40; sample += 1) {
+    const distance = (low + high) / 2;
+    if (petalArcPoint(petal, distance).height < height) low = distance;
+    else high = distance;
+  }
+  return petalArcPoint(petal, (low + high) / 2).radius;
 }

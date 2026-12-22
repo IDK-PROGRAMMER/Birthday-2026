@@ -114,7 +114,14 @@ export function createPetalData(seed = 1) {
         ? petalNumber
         : Math.round(angle / (Math.PI * 2 / PETAL_LAYERS[0].count)) % PETAL_LAYERS[0].count;
       const nominalOpenAngle = layerIndex === 0 ? 70 : 42;
-      const nominalClosedAngle = layerIndex === 0 ? 14 : 8;
+      const nominalClosedAngle = layerIndex === 0 ? 30 : 15;
+      const openLength = layer.length * variation;
+      const closedLength = HEAD_RADIUS * (layerIndex === 0 ? 0.7 : 0.45);
+      const closedBaseRadius = HEAD_RADIUS * (layerIndex === 0 ? 0.3 : 0.21);
+      const openBaseRadius = PETAL_BASE_RADIUS;
+      const closedKappa = layerIndex === 0
+        ? radians(82) / closedLength
+        : solveInnerCurvature(nominalClosedAngle, closedLength, closedBaseRadius, HEAD_RADIUS * 0.02);
       const delayJitter = randomBetween(motionRandom, -0.15, 0.15);
       const delayBase = layerIndex === 0 ? 6 : 7.15;
 
@@ -125,22 +132,27 @@ export function createPetalData(seed = 1) {
         layerRank,
         angle,
         hinge: {
-          x: PETAL_BASE_RADIUS * radial.x,
-          y: PETAL_BASE_RADIUS * radial.y - 0.09,
+          x: openBaseRadius * radial.x,
+          y: openBaseRadius * radial.y,
           z: 0,
         },
         axis,
         closedAngle: radians(nominalClosedAngle),
         openAngle: radians(nominalOpenAngle + randomBetween(motionRandom, -4, 4)),
-        delay: delayBase + layerRank * 0.05 + delayJitter,
+        delay: Math.max(6.05, delayBase + layerRank * 0.05 + delayJitter),
         delayBase,
         delayJitter,
         speed: randomBetween(motionRandom, 0.9, 1.1),
         outerIndex: nearestOuterIndex,
-        length: layer.length * variation,
+        length: openLength,
         width: layer.width * variation,
         twist,
         curl: 0.11 * variation,
+        openBaseRadius,
+        closedBaseRadius,
+        closedLength,
+        closedKappa,
+        openKappa: radians(-10) / openLength,
       });
       for (let pointIndex = 0; pointIndex < PETAL_COUNTS[petalNumber]; pointIndex += 1) geometryRandom();
       petalNumber += 1;
@@ -153,6 +165,7 @@ export function createPetalData(seed = 1) {
     let previousDelay = -Infinity;
     rankedPetals.forEach((petal) => {
       petal.delay = Math.max(
+        6.05,
         petal.delayBase + petal.layerRank * 0.05 + petal.delayJitter,
         previousDelay + 0.001,
       );
@@ -181,18 +194,26 @@ export function getPetalAngleAt(petals, petalNumber, elapsed, u, breathing = 0) 
   return angle;
 }
 
-export function rotatePointAroundHinge(point, hinge, axis, angle) {
-  const offset = { x: point.x - hinge.x, y: point.y - hinge.y, z: point.z - hinge.z };
-  const cosine = Math.cos(angle);
-  const sine = Math.sin(angle);
-  const axisDotOffset = dot(axis, offset);
-  const cross = crossProduct(axis, offset);
+export function evaluatePetalArc(base, axis, radial, theta0, kappa, distance) {
+  const phi = theta0 - kappa * distance;
+  let alongDistance;
+  let radialDistance;
+  if (Math.abs(kappa) < 0.0001) {
+    alongDistance = distance * Math.cos(theta0);
+    radialDistance = distance * Math.sin(theta0);
+  } else {
+    alongDistance = (Math.sin(theta0) - Math.sin(phi)) / kappa;
+    radialDistance = (Math.cos(phi) - Math.cos(theta0)) / kappa;
+  }
 
-  return {
-    x: hinge.x + offset.x * cosine + cross.x * sine + axis.x * axisDotOffset * (1 - cosine),
-    y: hinge.y + offset.y * cosine + cross.y * sine + axis.y * axisDotOffset * (1 - cosine),
-    z: hinge.z + offset.z * cosine + cross.z * sine + axis.z * axisDotOffset * (1 - cosine),
-  };
+  return addVectors(
+    addVectors(base, scaleVector(axis, alongDistance)),
+    scaleVector(radial, radialDistance),
+  );
+}
+
+export function getPetalArcTangent(axis, radial, theta) {
+  return normalize(addVectors(scaleVector(axis, Math.cos(theta)), scaleVector(radial, Math.sin(theta))));
 }
 
 export function stemPoint(t) {
@@ -440,9 +461,9 @@ function addLeafSurface({
 function getArrivalStartTime(part, u) {
   if (part === 'stem') return 2 + u * 3;
   if (part === 'leaf') return 3.5 + u * 1.0;
-  if (part === 'disc') return 4.25 + u * 0.35;
-  if (part === 'petal') return 4.5 + u * 1.1;
-  return 4.1 + u * 0.25;
+  if (part === 'disc') return 4.2 + u * 0.25;
+  if (part === 'petal') return 4.45 + u * 0.65;
+  return 4.2 + u * 0.25;
 }
 
 function surfaceNormal(along, across) {
@@ -576,6 +597,20 @@ function getNeckBlend(t) {
   return STEM_BEND.neckBlendStrength * start * end;
 }
 
+function solveInnerCurvature(thetaDegrees, length, baseRadius, targetRadius) {
+  const theta = radians(thetaDegrees);
+  let low = radians(thetaDegrees * 2 + 0.1);
+  let high = radians(160);
+  for (let iteration = 0; iteration < 64; iteration += 1) {
+    const totalTurn = (low + high) * 0.5;
+    const curvature = totalTurn / length;
+    const tipRadius = baseRadius + (Math.cos(theta - totalTurn) - Math.cos(theta)) / curvature;
+    if (tipRadius > targetRadius) low = totalTurn;
+    else high = totalTurn;
+  }
+  return ((low + high) * 0.5) / length;
+}
+
 function addVectors(first, second) {
   return { x: first.x + second.x, y: first.y + second.y, z: first.z + second.z };
 }
@@ -613,10 +648,6 @@ function goldenAngleRanks(count) {
 
 function easeInOutCubic(value) {
   return value < 0.5 ? 4 * value ** 3 : 1 - ((-2 * value + 2) ** 3) / 2;
-}
-
-function dot(first, second) {
-  return first.x * second.x + first.y * second.y + first.z * second.z;
 }
 
 function crossProduct(first, second) {
