@@ -1,28 +1,58 @@
-import { getHeadFrame, stemPoint } from './sunflowerShape.js';
+import { BUILD_TIMING } from './buildTiming.js';
+import { getHeadDiameter, getHeadFrame, STEM_BEND, stemPoint } from './sunflowerShape.js';
 
+export const BUILD_CAMERA = Object.freeze({
+  frontScreenFraction: 0.65,
+  distanceInHeadDiameters: 1.1,
+  sideAzimuthOffsetDegrees: 60,
+  upTiltDegrees: 10,
+  orbitDegrees: 25,
+  followLagSeconds: 0.4,
+  groundDistanceInHeadDiameters: 1.35,
+  groundScreenFraction: 0.33,
+  leafNudgeSeconds: 0.8,
+  arrivalEaseSeconds: 0.8,
+});
 export const ROTATION_SECONDS_PER_TURN = 60;
 const CAMERA_REFERENCE_ASPECT = 16 / 9;
 const PHONE_DISTANCE_EXPANSION = 0.84;
 const HEAD_CENTER = getHeadFrame().center;
+const HEAD_DIAMETER = getHeadDiameter();
+const BLOOM_CAMERA_KEYFRAMES = [
+  makeTargetFrame(7.5, 4.5, { x: 0.28, y: -0.66, z: 0.7 }),
+  makeTargetFrame(8.5, 4.1, { x: 0.34, y: -0.47, z: 0.81 }),
+  makeTargetFrame(9.5, 3.7, { x: 0.38, y: -0.15, z: 0.9 }),
+  makeTargetFrame(9.65, 3.6, { x: 0.4, y: -0.08, z: 0.91 }),
+  makeTargetFrame(9.8, 3.5, { x: 0.41, y: 0, z: 0.91 }),
+  makeTargetFrame(9.9, 3.4, { x: 0.42, y: 0.04, z: 0.91 }),
+  makeOrbitFrame(10, 3.35, 25, 5),
+  makeOrbitFrame(14, 3.1, 68, 8),
+  makeOrbitFrame(18, 6.4, 68, 12),
+];
 
 export const CAMERA_KEYFRAMES = createCameraKeyframes();
 
+export function growthFront(time) {
+  if (time <= BUILD_TIMING.stemStart) return stemPoint(0);
+  if (time < BUILD_TIMING.stemEnd) {
+    const progress = (time - BUILD_TIMING.stemStart) / (BUILD_TIMING.stemEnd - BUILD_TIMING.stemStart);
+    const eased = 0.5 * progress + 0.5 * smoothStep(progress);
+    return stemPoint(eased);
+  }
+  const budProgress = clampUnit(
+    (time - BUILD_TIMING.stemEnd) / (BUILD_TIMING.budComplete - BUILD_TIMING.stemEnd),
+  );
+  const easedBudProgress = smoothStep(budProgress);
+  return mixPoint(stemPoint(1), HEAD_CENTER, easedBudProgress);
+}
+
 export function sampleCameraPath(time, aspect = CAMERA_REFERENCE_ASPECT, rotationTime = time) {
-  const frame = interpolateKeyframes(CAMERA_KEYFRAMES, time);
-  const viewTarget = getCameraTarget(time, frame.lookAt, rotationTime);
-  const aspectRatioScale = CAMERA_REFERENCE_ASPECT / Math.max(aspect, 0.01);
-  const phoneScale = 1 + (aspectRatioScale - 1) * PHONE_DISTANCE_EXPANSION;
-  const offset = subtract(frame.position, frame.lookAt);
-  const driftAmount = Math.hypot(offset.x, offset.y, offset.z) * phoneScale * 0.005;
-  const drift = {
-    x: Math.sin(time * 0.53) * driftAmount,
-    y: Math.sin(time * 0.37 + 1.2) * driftAmount * 0.65,
-    z: Math.cos(time * 0.43) * driftAmount * 0.45,
-  };
-  return {
-    position: add(viewTarget, add(scale(offset, phoneScale), drift)),
-    lookAt: viewTarget,
-  };
+  const pose = time <= BUILD_TIMING.budComplete
+    ? sampleBuildCamera(time, aspect)
+    : time < BUILD_TIMING.bloomStart
+      ? sampleBuildCamera(BUILD_TIMING.budComplete, aspect)
+      : sampleKeyframedCamera(time, aspect, rotationTime);
+  return pose;
 }
 
 export function getFlowerTwirlAngle(time) {
@@ -34,36 +64,108 @@ export function getFlowerTwirlAngle(time) {
 
 function createCameraKeyframes() {
   const frames = [
-    makeFrame(0, add(HEAD_CENTER, scale(normalize({ x: 0.18, y: -0.97, z: 0.2 }), 10.0)), HEAD_CENTER),
-    makeGrowthFrame(2, 9.0),
+    makeBuildFrame(0),
+    makeBuildFrame(BUILD_TIMING.stemStart),
+    makeBuildFrame((BUILD_TIMING.stemStart + BUILD_TIMING.stemEnd) / 2),
+    makeBuildFrame(BUILD_TIMING.stemEnd),
+    makeBuildFrame(BUILD_TIMING.budComplete),
+    makeBuildFrame(BUILD_TIMING.bloomStart),
+    makeBuildFrame(BUILD_TIMING.bloomStart + 0.5),
+    ...BLOOM_CAMERA_KEYFRAMES,
   ];
-
-  const buildDistances = [8.4, 7.8, 7.2, 6.6, 6.0, 5.5];
-  for (let frameIndex = 0; frameIndex < buildDistances.length; frameIndex += 1) {
-    const time = 2.5 + frameIndex * 0.5;
-    const growthFront = stemPoint(Math.min(1, (time - 2) / 3));
-    frames.push(makeGrowthFrame(time, buildDistances[frameIndex], growthFront));
-  }
-
-  frames.push(
-    makeGrowthFrame(5.5, 5.0, HEAD_CENTER),
-    makeTargetFrame(6.5, 4.8, { x: 0.2, y: -0.83, z: 0.52 }),
-    makeTargetFrame(7.5, 4.5, { x: 0.28, y: -0.66, z: 0.7 }),
-    makeTargetFrame(8.5, 4.1, { x: 0.34, y: -0.47, z: 0.81 }),
-    makeTargetFrame(9.5, 3.7, { x: 0.38, y: -0.15, z: 0.9 }),
-    makeTargetFrame(9.65, 3.6, { x: 0.4, y: -0.08, z: 0.91 }),
-    makeTargetFrame(9.8, 3.5, { x: 0.41, y: 0, z: 0.91 }),
-    makeTargetFrame(9.9, 3.4, { x: 0.42, y: 0.04, z: 0.91 }),
-    makeOrbitFrame(10, 3.35, 25, 5),
-    makeOrbitFrame(14, 3.1, 68, 8),
-    makeOrbitFrame(18, 6.4, 68, 12),
-  );
   return frames;
 }
 
-function makeGrowthFrame(time, distance, growthFront = stemPoint(Math.min(1, (time - 2) / 3))) {
-  const offset = normalize({ x: 0.18, y: -0.97, z: 0.2 });
-  return makeFrame(time, add(growthFront, scale(offset, distance)), growthFront);
+function sampleBuildCamera(time, aspect) {
+  const clampedTime = Math.max(0, Math.min(BUILD_TIMING.budComplete, time));
+  const target = growthFront(clampedTime);
+  const buildProgress = clampUnit(
+    (clampedTime - BUILD_TIMING.stemStart) / (BUILD_TIMING.budComplete - BUILD_TIMING.stemStart),
+  );
+  const initialProgress = clampUnit(clampedTime / BUILD_TIMING.stemStart);
+  const groundDistance = BUILD_CAMERA.groundDistanceInHeadDiameters;
+  const distanceScale = (groundDistance - (groundDistance - BUILD_CAMERA.distanceInHeadDiameters) * smoothStep(initialProgress)) * HEAD_DIAMETER;
+  const panDistance = BUILD_CAMERA.distanceInHeadDiameters * HEAD_DIAMETER;
+  const distance = clampedTime < BUILD_TIMING.stemStart
+    ? distanceScale
+    : panDistance;
+  const bendAzimuth = radians(STEM_BEND.bendAzimuthDegrees);
+  const orbit = radians(BUILD_CAMERA.orbitDegrees) * buildProgress;
+  const azimuth = bendAzimuth + radians(BUILD_CAMERA.sideAzimuthOffsetDegrees) - orbit;
+  const tilt = radians(BUILD_CAMERA.upTiltDegrees);
+  let offset = {
+    x: Math.cos(tilt) * Math.cos(azimuth) * distance,
+    y: -Math.sin(tilt) * distance,
+    z: Math.cos(tilt) * Math.sin(azimuth) * distance,
+  };
+
+  if (clampedTime >= BUILD_TIMING.stemStart && clampedTime <= BUILD_TIMING.budComplete) {
+    offset = add(offset, leafCameraNudge(clampedTime, distance));
+  }
+
+  let frontScreenFraction = BUILD_CAMERA.frontScreenFraction;
+  const arrivalStart = BUILD_TIMING.budComplete - BUILD_CAMERA.arrivalEaseSeconds;
+  if (clampedTime >= arrivalStart) {
+    const arrival = smoothStep((clampedTime - arrivalStart) / (BUILD_TIMING.budComplete - arrivalStart));
+    frontScreenFraction = mixNumber(BUILD_CAMERA.frontScreenFraction, 0.5, arrival);
+  }
+  if (clampedTime < BUILD_TIMING.stemStart) frontScreenFraction = BUILD_CAMERA.groundScreenFraction;
+  if (clampedTime >= BUILD_TIMING.budComplete) frontScreenFraction = 0.5;
+
+  const phoneScale = getPhoneScale(aspect);
+  const scaledPosition = add(target, scale(offset, phoneScale));
+  return makePose(scaledPosition, target, frontScreenFraction, time);
+}
+
+function sampleKeyframedCamera(time, aspect, rotationTime) {
+  const frame = interpolateKeyframes(CAMERA_KEYFRAMES, time);
+  const frameTarget = time > 10
+    ? rotateAroundY(HEAD_CENTER, getFlowerTwirlAngle(rotationTime))
+    : frame.lookAt;
+  const phoneScale = getPhoneScale(aspect);
+  const offset = scale(subtract(frame.position, frame.lookAt), phoneScale);
+  return makePose(add(frameTarget, offset), frameTarget, 0.5, time);
+}
+
+function makePose(position, target, frontScreenFraction, time) {
+  const viewDirection = normalize(subtract(target, position));
+  const right = normalize(cross(viewDirection, { x: 0, y: 1, z: 0 }));
+  const cameraUp = normalize(cross(right, viewDirection));
+  const distance = Math.hypot(position.x - target.x, position.y - target.y, position.z - target.z);
+  const verticalHalf = distance * Math.tan(radians(40) / 2);
+  const screenOffset = (frontScreenFraction * 2 - 1) * verticalHalf;
+  const lookAt = subtract(target, scale(cameraUp, screenOffset));
+  const driftAmount = distance * 0.005;
+  const drift = {
+    x: Math.sin(time * 0.53) * driftAmount,
+    y: Math.sin(time * 0.37 + 1.2) * driftAmount * 0.65,
+    z: Math.cos(time * 0.43) * driftAmount * 0.45,
+  };
+  return { position: add(position, drift), lookAt, target, frontScreenFraction };
+}
+
+function leafCameraNudge(time, distance) {
+  const nudge = { x: 0, y: 0, z: 0 };
+  const returnProgress = smoothStep(
+    (time - BUILD_TIMING.stemEnd) / (BUILD_TIMING.budComplete - BUILD_TIMING.stemEnd),
+  );
+  const returnScale = 1 - returnProgress;
+  STEM_BEND.leafAnglesDegrees.forEach((leafAngle, index) => {
+    const start = BUILD_TIMING.leafStarts[index];
+    const progress = (time - start) / BUILD_CAMERA.leafNudgeSeconds;
+    const amount = Math.exp(-progress * progress) * 0.1 * distance * returnScale;
+    const angle = radians(leafAngle);
+    nudge.x += Math.cos(angle) * amount;
+    nudge.z += Math.sin(angle) * amount;
+  });
+  return nudge;
+}
+
+function makeBuildFrame(time) {
+  const aspect = CAMERA_REFERENCE_ASPECT;
+  const sampleTime = Math.min(time, BUILD_TIMING.budComplete);
+  const pose = sampleBuildCamera(sampleTime, aspect);
+  return makeFrame(time, pose.position, growthFront(sampleTime), pose.lookAt);
 }
 
 function makeTargetFrame(time, distance, direction) {
@@ -71,8 +173,8 @@ function makeTargetFrame(time, distance, direction) {
 }
 
 function makeOrbitFrame(time, distance, azimuthDegrees, elevationDegrees) {
-  const azimuth = (azimuthDegrees * Math.PI) / 180;
-  const elevation = (elevationDegrees * Math.PI) / 180;
+  const azimuth = radians(azimuthDegrees);
+  const elevation = radians(elevationDegrees);
   const offset = {
     x: distance * Math.sin(azimuth) * Math.cos(elevation),
     y: distance * Math.sin(elevation),
@@ -94,9 +196,10 @@ function interpolateKeyframes(frames, time) {
   const second = frames[index + 1];
   const duration = second.time - first.time;
   const amount = (time - first.time) / duration;
-  const position = hermite(frames, index, amount, duration, 'position');
-  const lookAt = hermite(frames, index, amount, duration, 'lookAt');
-  return { position, lookAt };
+  return {
+    position: hermite(frames, index, amount, duration, 'position'),
+    lookAt: hermite(frames, index, amount, duration, 'lookAt'),
+  };
 }
 
 function hermite(frames, index, amount, duration, field) {
@@ -119,21 +222,39 @@ function hermite(frames, index, amount, duration, field) {
 }
 
 function getTangent(previous, current, next, field) {
-  const easing = current.easing === 'smooth' ? 1 : 0.7;
-  if (previous === current) return scale(subtract(next[field], current[field]), easing / (next.time - current.time));
-  if (next === current) return scale(subtract(current[field], previous[field]), easing / (current.time - previous.time));
-  return scale(subtract(next[field], previous[field]), easing / (next.time - previous.time));
+  if (previous === current) return scale(subtract(next[field], current[field]), 1 / (next.time - current.time));
+  if (next === current) return scale(subtract(current[field], previous[field]), 1 / (current.time - previous.time));
+  return scale(subtract(next[field], previous[field]), 1 / (next.time - previous.time));
 }
 
-function getCameraTarget(time, pathTarget, rotationTime) {
-  if (time >= 2 && time <= 5.5) {
-    const progress = Math.min(1, Math.max(0, (time - 2) / 3));
-    return stemPoint(progress);
-  }
-  if (time > 10) {
-    return rotateAroundY(HEAD_CENTER, getFlowerTwirlAngle(rotationTime));
-  }
-  return pathTarget;
+function getPhoneScale(aspect) {
+  const ratio = CAMERA_REFERENCE_ASPECT / Math.max(aspect, 0.01);
+  return 1 + (ratio - 1) * PHONE_DISTANCE_EXPANSION;
+}
+
+function smoothStep(value) {
+  const amount = clampUnit(value);
+  return amount * amount * (3 - 2 * amount);
+}
+
+function clampUnit(value) {
+  return Math.min(1, Math.max(0, value));
+}
+
+function radians(degrees) {
+  return (degrees * Math.PI) / 180;
+}
+
+function mixPoint(first, second, amount) {
+  return {
+    x: first.x + (second.x - first.x) * amount,
+    y: first.y + (second.y - first.y) * amount,
+    z: first.z + (second.z - first.z) * amount,
+  };
+}
+
+function mixNumber(first, second, amount) {
+  return first + (second - first) * amount;
 }
 
 function rotateAroundY(point, angle) {
@@ -154,6 +275,14 @@ function subtract(first, second) {
 
 function scale(vector, amount) {
   return { x: vector.x * amount, y: vector.y * amount, z: vector.z * amount };
+}
+
+function cross(first, second) {
+  return {
+    x: first.y * second.z - first.z * second.y,
+    y: first.z * second.x - first.x * second.z,
+    z: first.x * second.y - first.y * second.x,
+  };
 }
 
 function normalize(vector) {

@@ -13,6 +13,7 @@ import {
   Vector4,
 } from 'three';
 import { createPhraseAtlas } from '../lib/phraseAtlas';
+import { BUILD_TIMING } from '../lib/buildTiming';
 import {
   createSunflowerShape,
   getHeadDiameter,
@@ -21,6 +22,7 @@ import {
 } from '../lib/sunflowerShape';
 import { sunflowerProgress } from '../lib/sunflowerProgress';
 import {
+  BUILD_CAMERA,
   getFlowerTwirlAngle,
   sampleCameraPath,
 } from '../lib/sunflowerCamera';
@@ -34,9 +36,9 @@ const PART_COLORS = {
 };
 const WHITE_COLOR = '--color-white';
 const PETAL_POINT_COUNTS = [...Array(12).fill(529), ...Array(9).fill(528)];
-const ASSEMBLY_SECONDS = 10.2;
-const BLOOM_START_SECONDS = 6;
-const BLOOM_DURATION_SECONDS = 4.2;
+const ASSEMBLY_SECONDS = BUILD_TIMING.animationEnd;
+const BLOOM_START_SECONDS = BUILD_TIMING.bloomStart;
+const BLOOM_DURATION_SECONDS = BUILD_TIMING.bloomEnd - BUILD_TIMING.bloomStart;
 const INSTANCED_ATTRIBUTE_SLOT_COUNT = 9;
 let didLogVertexAttributeLimit = false;
 let animationClockSeconds = 0;
@@ -76,11 +78,10 @@ const WORD_VERTEX_SHADER = `
   uniform vec4 petalArc[21];
   uniform vec3 headCenter;
   uniform vec3 headNormal;
-  uniform vec3 cameraPositionWorld;
+  uniform float headRadius;
   uniform vec3 cameraForward;
   uniform vec3 cameraRight;
   uniform vec3 cameraUp;
-  uniform vec2 scatterViewSize;
   varying vec2 vAtlasUv;
   varying vec3 vColor;
   varying float vU;
@@ -140,10 +141,10 @@ const WORD_VERTEX_SHADER = `
     float instanceId = aPosition.w;
     float startTime = aShade.w;
     float flightEnd = aColorPart.w < 0.5 || (aColorPart.w > 0.5 && aColorPart.w < 1.5) || aColorPart.w > 3.5
-      ? 5.5
-      : 6.0;
+      ? ${BUILD_TIMING.phraseFlightEnd.toFixed(1)}
+      : ${BUILD_TIMING.stemLeafFlightEnd.toFixed(1)};
     float duration = min(2.0, max(0.35, flightEnd - startTime));
-    float elapsed = progress * ${ASSEMBLY_SECONDS.toFixed(1)};
+    float elapsed = progress * ${BUILD_TIMING.animationEnd.toFixed(1)};
     float flightRaw = clamp((elapsed - startTime) / duration, 0.0, 1.0);
     float flight = flightRaw * flightRaw * (3.0 - 2.0 * flightRaw);
     float isPrelude = step(0.5, 1.0 - step(0.5, mod(instanceId, 17.0)));
@@ -152,9 +153,9 @@ const WORD_VERTEX_SHADER = `
     float visible = max(isPrelude * (1.0 - isStarted), isStarted);
     vec3 finalLocal = aPosition.xyz;
     vec3 openPosition = (modelMatrix * vec4(finalLocal, 1.0)).xyz;
-    float animationSeconds = ${BLOOM_START_SECONDS.toFixed(1)} + bloom * ${BLOOM_DURATION_SECONDS.toFixed(1)};
-    float discDelay = 7.7 + aSurface.z * 0.8;
-    float discProgress = clamp((animationSeconds - discDelay) / 1.0, 0.0, 1.0);
+    float animationSeconds = ${BUILD_TIMING.bloomStart.toFixed(1)} + bloom * ${BLOOM_DURATION_SECONDS.toFixed(1)};
+    float discDelay = ${BUILD_TIMING.discRevealStart.toFixed(1)} + aSurface.z * ${BUILD_TIMING.discRevealSpread.toFixed(1)};
+    float discProgress = clamp((animationSeconds - discDelay) / ${BUILD_TIMING.discRevealDuration.toFixed(1)}, 0.0, 1.0);
     vec3 finalPosition = openPosition;
     vec3 finalTangent = aDirection;
     vec3 finalNormal = aNormal;
@@ -207,17 +208,16 @@ const WORD_VERTEX_SHADER = `
     }
     finalTangent = normalize(mat3(modelMatrix) * finalTangent);
     finalNormal = normalize(mat3(modelMatrix) * finalNormal);
-    vec3 startCenter = cameraPositionWorld + cameraForward * 8.0;
-    vec3 scatterOffset = cameraRight * ((hash(instanceId + 47.0) - 0.5) * scatterViewSize.x * 3.0)
-      + cameraUp * ((hash(instanceId + 71.0) - 0.5) * scatterViewSize.y * 3.0)
-      + cameraForward * ((hash(instanceId + 97.0) - 0.5) * 2.0);
-    vec3 startPosition = startCenter + scatterOffset;
-    if (isPrelude > 0.5) {
-      startPosition = startCenter
-        + cameraRight * ((hash(instanceId + 47.0) - 0.5) * scatterViewSize.x * 1.7)
-        + cameraUp * ((hash(instanceId + 71.0) - 0.5) * scatterViewSize.y * 1.7)
-        + cameraForward * ((hash(instanceId + 97.0) - 0.5) * 0.5);
-    }
+    float sphereHeight = hash(instanceId + 47.0) * 2.0 - 1.0;
+    float sphereAngle = hash(instanceId + 71.0) * 6.2831853;
+    float sphereRadius = headRadius * mix(1.2, 2.5, hash(instanceId + 97.0));
+    float sphereRing = sqrt(max(0.0, 1.0 - sphereHeight * sphereHeight));
+    vec3 sphereOffset = vec3(
+      sphereRing * cos(sphereAngle),
+      sphereHeight,
+      sphereRing * sin(sphereAngle)
+    ) * sphereRadius;
+    vec3 startPosition = finalPosition + sphereOffset;
     float drift = 1.0 - flight;
     startPosition += (cameraRight * sin(time * 0.45 + instanceId) + cameraUp * cos(time * 0.37 + instanceId * 0.7)) * 0.12 * drift;
     float sideOffset = (hash(instanceId + 131.0) - 0.5) * 1.1;
@@ -250,7 +250,7 @@ const WORD_VERTEX_SHADER = `
       }
     }
     vec3 across = normalize(cross(faceNormal, tangent));
-    float heroGrow = smoothstep(2.0, 3.0, elapsed);
+    float heroGrow = smoothstep(${BUILD_TIMING.stemStart.toFixed(1)}, ${BUILD_TIMING.heroFull.toFixed(1)}, elapsed);
     float heroFade = 1.0 - smoothstep(9.5, 11.0, elapsed);
     float heroAmount = isHero * heroGrow * heroFade;
     float heroScatter = isHero * (1.0 - flight);
@@ -416,7 +416,8 @@ function FlowerAttributeDiagnostics() {
 function FlowerCamera() {
   const { camera } = useThree();
   const { size } = useThree();
-  useFrame(() => {
+  const followedTargetRef = useRef(null);
+  useFrame((_, delta) => {
     const reducedMotion = !developmentTimeOverride
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const cameraTime = reducedMotion ? 18 : animationClockSeconds;
@@ -425,6 +426,25 @@ function FlowerCamera() {
       size.width / Math.max(size.height, 1),
       animationClockSeconds,
     );
+    const isBuildFollow = cameraTime >= BUILD_TIMING.stemStart && cameraTime <= BUILD_TIMING.bloomStart;
+    if (isBuildFollow) {
+      const desiredTarget = new Vector3(path.target.x, path.target.y, path.target.z);
+      if (!followedTargetRef.current || developmentTimeFrozen) {
+        followedTargetRef.current = desiredTarget;
+      } else {
+        const response = 1 - Math.exp(-delta / BUILD_CAMERA.followLagSeconds);
+        followedTargetRef.current.lerp(desiredTarget, response);
+      }
+      const shift = followedTargetRef.current.clone().sub(desiredTarget);
+      path.position.x += shift.x;
+      path.position.y += shift.y;
+      path.position.z += shift.z;
+      path.lookAt.x += shift.x;
+      path.lookAt.y += shift.y;
+      path.lookAt.z += shift.z;
+    } else if (cameraTime < BUILD_TIMING.stemStart || cameraTime > BUILD_TIMING.bloomStart) {
+      followedTargetRef.current = null;
+    }
     camera.position.set(path.position.x, path.position.y, path.position.z);
     camera.lookAt(path.lookAt.x, path.lookAt.y, path.lookAt.z);
     camera.updateMatrixWorld();
@@ -438,11 +458,9 @@ function FlowerWords({ atlas }) {
   const themeColors = useMemo(() => getThemeColors(), []);
   const headFrame = useMemo(() => getHeadFrame(), []);
   const cameraVectors = useMemo(() => ({
-    position: new Vector3(),
     forward: new Vector3(),
     right: new Vector3(),
     up: new Vector3(),
-    viewSize: new Vector3(1, 1, 0),
   }), []);
   const petalUniforms = useMemo(() => ({
     petalHinges: PETALS.map(({ hinge, layerIndex }) => new Vector4(hinge.x, hinge.y, hinge.z, layerIndex)),
@@ -465,14 +483,13 @@ function FlowerWords({ atlas }) {
       bloom: { value: 0 },
       headCenter: { value: new Vector3(headFrame.center.x, headFrame.center.y, headFrame.center.z) },
       headNormal: { value: new Vector3(headFrame.normal.x, headFrame.normal.y, headFrame.normal.z) },
+      headRadius: { value: getHeadDiameter() / 2 },
       ...Object.fromEntries(Object.entries(petalUniforms).map(([name, value]) => [name, { value }])),
       whiteColor: { value: themeColors.white },
       brownColor: { value: themeColors.disc },
-      cameraPositionWorld: { value: cameraVectors.position },
       cameraForward: { value: cameraVectors.forward },
       cameraRight: { value: cameraVectors.right },
       cameraUp: { value: cameraVectors.up },
-      scatterViewSize: { value: cameraVectors.viewSize },
     },
     vertexShader: WORD_VERTEX_SHADER,
     fragmentShader: WORD_FRAGMENT_SHADER,
@@ -481,7 +498,7 @@ function FlowerWords({ atlas }) {
     depthFunc: LessDepth,
     side: DoubleSide,
   }), [atlas, cameraVectors, headFrame, petalUniforms, themeColors]);
-  const { camera, size } = useThree();
+  const { camera } = useThree();
   const group = useRef(null);
   const materialRef = useRef(null);
 
@@ -503,11 +520,8 @@ function FlowerWords({ atlas }) {
       uniforms.bloom.value = Math.max(0, Math.min(1,
         (elapsed - BLOOM_START_SECONDS) / BLOOM_DURATION_SECONDS));
       camera.getWorldDirection(cameraVectors.forward);
-      cameraVectors.position.copy(camera.position);
       cameraVectors.right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
       cameraVectors.up.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
-      const viewHeight = 2 * Math.tan((camera.fov * Math.PI) / 360) * 8;
-      cameraVectors.viewSize.set(viewHeight * (size.width / size.height), viewHeight, 0);
     }
     if (group.current) group.current.rotation.y = getFlowerTwirlAngle(animationClockSeconds);
   });

@@ -7,9 +7,12 @@ import {
   getStemLength,
   stemPoint,
 } from '../src/lib/sunflowerShape';
+import { BUILD_TIMING } from '../src/lib/buildTiming';
 import {
+  BUILD_CAMERA,
   CAMERA_KEYFRAMES,
   getFlowerTwirlAngle,
+  growthFront,
   ROTATION_SECONDS_PER_TURN,
   sampleCameraPath,
 } from '../src/lib/sunflowerCamera';
@@ -37,18 +40,51 @@ test('camera path has no large 60 fps position steps', () => {
 });
 
 test('camera target follows the same stem growth front as the shape', () => {
-  for (const time of [2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5]) {
-    const growthFront = stemPoint(Math.min(1, (time - 2) / 3));
-    const target = sampleCameraPath(time).lookAt;
-    expect(distance(target, growthFront), `${time}s growth front`).toBeLessThan(1e-8);
+  for (const time of [BUILD_TIMING.stemStart, 2.5, 3, 3.5, 4, 4.5, BUILD_TIMING.stemEnd, BUILD_TIMING.budComplete]) {
+    expect(distance(sampleCameraPath(time).target, growthFront(time)), `${time}s growth front`).toBeLessThan(1e-8);
   }
 });
 
-test('head centre stays on screen at 20 times, on laptop and phone aspects', () => {
+test('ground base starts in the lower third and the growth front stays at 65 percent', () => {
+  const ground = sampleCameraPath(0);
+  const pan = sampleCameraPath(3.5);
+  const groundFraction = projectVerticalFraction(ground, stemPoint(0), 16 / 9);
+  const panFraction = projectVerticalFraction(pan, growthFront(3.5), 16 / 9);
+  expect(groundFraction).toBeCloseTo(0.33, 2);
+  expect(panFraction).toBeCloseTo(BUILD_CAMERA.frontScreenFraction, 2);
+});
+
+test('growth front is continuous, monotonic through stem construction and reaches the neck', () => {
+  const headRadius = getHeadDiameter() / 2;
+  const stemTop = stemPoint(1);
+  expect(distance(growthFront(BUILD_TIMING.stemEnd), stemTop)).toBeLessThan(headRadius * 0.01);
+  let previous = growthFront(BUILD_TIMING.stemStart);
+  for (let frame = 1; frame <= (BUILD_TIMING.stemEnd - BUILD_TIMING.stemStart) * 60; frame += 1) {
+    const current = growthFront(BUILD_TIMING.stemStart + frame / 60);
+    expect(current.y).toBeGreaterThanOrEqual(previous.y);
+    expect(distance(previous, current)).toBeLessThanOrEqual(headRadius * 0.02);
+    previous = current;
+  }
+});
+
+test('damped follow settles within ten percent of the growth front', () => {
+  let followed = growthFront(BUILD_TIMING.stemStart);
+  for (let frame = 1; frame <= 6.5 * 60; frame += 1) {
+    const time = BUILD_TIMING.stemStart + frame / 60;
+    const target = growthFront(time);
+    const response = 1 - Math.exp(-(1 / 60) / BUILD_CAMERA.followLagSeconds);
+    followed = mix(followed, target, response);
+    if (time >= BUILD_TIMING.budComplete + BUILD_CAMERA.followLagSeconds) {
+      expect(distance(followed, target), `${time}s target`).toBeLessThan(getHeadDiameter() * 0.05);
+    }
+  }
+});
+
+test('head centre stays in view throughout the bloom on laptop and phone aspects', () => {
   const headCenter = getHeadFrame().center;
   for (const aspect of [16 / 9, 390 / 844]) {
     for (let sample = 0; sample < 20; sample += 1) {
-      const time = (18 * sample) / 19;
+      const time = BUILD_TIMING.bloomStart + ((18 - BUILD_TIMING.bloomStart) * sample) / 19;
       const path = sampleCameraPath(time, aspect);
       const angle = getFlowerTwirlAngle(time);
       const center = rotateY(headCenter, angle);
@@ -61,6 +97,13 @@ test('head centre stays on screen at 20 times, on laptop and phone aspects', () 
       expect(Math.abs(projected.y), `${aspect} at ${time}s y`).toBeLessThan(1);
     }
   }
+});
+
+test('pan holds the bud and meets the first bloom keyframe within one percent of head radius', () => {
+  const panEnd = sampleCameraPath(BUILD_TIMING.budComplete).position;
+  const firstBloom = sampleCameraPath(BUILD_TIMING.bloomStart + 0.5).position;
+  expect(distance(panEnd, firstBloom)).toBeLessThan(getHeadDiameter() * 0.005);
+  expect(BUILD_TIMING.bloomStart - BUILD_TIMING.budComplete).toBeCloseTo(0.5, 8);
 });
 
 test('head fills about 85% of the viewport width at the end of the bloom', () => {
@@ -91,6 +134,22 @@ test('flower twirl stays still through the build and eases to one turn per minut
 
 function distance(first, second) {
   return Math.hypot(first.x - second.x, first.y - second.y, first.z - second.z);
+}
+
+function mix(first, second, amount) {
+  return {
+    x: first.x + (second.x - first.x) * amount,
+    y: first.y + (second.y - first.y) * amount,
+    z: first.z + (second.z - first.z) * amount,
+  };
+}
+
+function projectVerticalFraction(path, point, aspect) {
+  const camera = new PerspectiveCamera(40, aspect, 0.1, 100);
+  camera.position.set(path.position.x, path.position.y, path.position.z);
+  camera.lookAt(path.lookAt.x, path.lookAt.y, path.lookAt.z);
+  camera.updateMatrixWorld();
+  return (new Vector3(point.x, point.y, point.z).project(camera).y + 1) / 2;
 }
 
 function rotateY(point, angle) {

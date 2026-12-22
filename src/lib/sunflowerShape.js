@@ -1,3 +1,5 @@
+import { BUILD_TIMING } from './buildTiming.js';
+
 const LANGUAGE_COUNT = 118;
 const GOLDEN_ANGLE = (137.5 * Math.PI) / 180;
 export const STEM_BEND = {
@@ -459,11 +461,11 @@ function addLeafSurface({
 }
 
 function getArrivalStartTime(part, u) {
-  if (part === 'stem') return 2 + u * 3;
-  if (part === 'leaf') return 3.5 + u * 1.0;
-  if (part === 'disc') return 4.2 + u * 0.25;
-  if (part === 'petal') return 4.45 + u * 0.65;
-  return 4.2 + u * 0.25;
+  if (part === 'stem') return BUILD_TIMING.stemStart + u * (BUILD_TIMING.stemEnd - BUILD_TIMING.stemStart);
+  if (part === 'leaf') return BUILD_TIMING.leafStarts[0] + u * (BUILD_TIMING.leafEnd - BUILD_TIMING.leafStarts[0]);
+  if (part === 'disc') return BUILD_TIMING.discStart + u * (BUILD_TIMING.discEnd - BUILD_TIMING.discStart);
+  if (part === 'petal') return BUILD_TIMING.petalStart + u * (BUILD_TIMING.petalEnd - BUILD_TIMING.petalStart);
+  return BUILD_TIMING.discStart + u * (BUILD_TIMING.discEnd - BUILD_TIMING.discStart);
 }
 
 function surfaceNormal(along, across) {
