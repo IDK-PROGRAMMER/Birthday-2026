@@ -1,0 +1,28 @@
+:root {
+  --color-black: #050505;
+  --color-white: #f5f5f0;
+  --color-sunflower-yellow: #ffc21a;
+  --color-brown: #b07a45;
+  --color-leaf-green: #6baf5b;
+}
+
+html,
+body {
+  background: var(--color-black);
+}
+
+.text-white {
+  color: var(--color-white);
+}
+
+.text-yellow {
+  color: var(--color-sunflower-yellow);
+}
+
+.text-brown {
+  color: var(--color-brown);
+}
+
+.text-green {
+  color: var(--color-leaf-green);
+}
