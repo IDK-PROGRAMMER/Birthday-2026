@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import {
   BufferGeometry,
@@ -22,6 +22,7 @@ import {
   PETALS,
 } from '../lib/sunflowerShape';
 import { sunflowerProgress } from '../lib/sunflowerProgress';
+import { findPhraseAtScreenPosition } from '../lib/pickFlowerPhrase';
 import {
   BUILD_CAMERA,
   FINAL_SHOT,
@@ -362,7 +363,14 @@ const STAR_FRAGMENT_SHADER = `
 
 export function Sunflower() {
   const [atlas, setAtlas] = useState(null);
+  const [hoveredPhrase, setHoveredPhrase] = useState(null);
   const textureRef = useRef(null);
+  const stageRef = useRef(null);
+  const phrasePickerRef = useRef(null);
+  const hoverTimerRef = useRef(null);
+  const registerPhrasePicker = useCallback((picker) => {
+    phrasePickerRef.current = picker;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -377,11 +385,44 @@ export function Sunflower() {
     return () => {
       active = false;
       textureRef.current?.dispose();
+      window.clearTimeout(hoverTimerRef.current);
     };
   }, []);
 
+  function showPhraseAt(clientX, clientY) {
+    const bounds = stageRef.current?.getBoundingClientRect();
+    if (!bounds || !phrasePickerRef.current) return;
+    const phrase = phrasePickerRef.current(clientX - bounds.left, clientY - bounds.top);
+    if (!phrase) {
+      setHoveredPhrase(null);
+      return;
+    }
+    setHoveredPhrase({
+      ...phrase,
+      left: Math.max(8, Math.min(clientX - bounds.left + 12, bounds.width - 224)),
+      top: Math.max(8, Math.min(clientY - bounds.top + 14, bounds.height - 104)),
+    });
+  }
+
+  function handlePointerMove(event) {
+    window.clearTimeout(hoverTimerRef.current);
+    setHoveredPhrase(null);
+    const { clientX, clientY } = event;
+    hoverTimerRef.current = window.setTimeout(() => showPhraseAt(clientX, clientY), 1000);
+  }
+
+  function handleClick(event) {
+    window.clearTimeout(hoverTimerRef.current);
+    showPhraseAt(event.clientX, event.clientY);
+  }
+
+  function handlePointerLeave() {
+    window.clearTimeout(hoverTimerRef.current);
+    setHoveredPhrase(null);
+  }
+
   return (
-    <section className="sunflower-stage" aria-label="Sunflower made from birthday phrases">
+    <section ref={stageRef} className="sunflower-stage" aria-label="Sunflower made from birthday phrases">
       <Canvas
         className="sunflower-canvas"
         camera={{
@@ -397,10 +438,24 @@ export function Sunflower() {
         <FlowerCamera />
         {atlas && <>
           <AssemblyProgressDriver />
-          <FlowerWords atlas={atlas} />
+          <FlowerWords atlas={atlas} registerPhrasePicker={registerPhrasePicker} />
         </>}
         <DriftingStars />
       </Canvas>
+      <div
+        aria-label="Hover over or click a flower phrase to identify it"
+        className="flower-phrase-interaction"
+        onClick={handleClick}
+        onPointerLeave={handlePointerLeave}
+        onPointerMove={handlePointerMove}
+      />
+      {hoveredPhrase && (
+        <div className="flower-phrase-tooltip" style={{ left: hoveredPhrase.left, top: hoveredPhrase.top }}>
+          <strong>{hoveredPhrase.title}</strong>
+          <span>{hoveredPhrase.text}</span>
+          <small>{hoveredPhrase.language}</small>
+        </div>
+      )}
       <FinalScrollHint />
     </section>
   );
@@ -460,7 +515,7 @@ function FlowerCamera() {
   return null;
 }
 
-function FlowerWords({ atlas }) {
+function FlowerWords({ atlas, registerPhrasePicker }) {
   const points = useMemo(() => createSunflowerShape(), []);
   const geometry = useMemo(() => createWordGeometry(points, atlas.phrases), [atlas, points]);
   const themeColors = useMemo(() => getThemeColors(), []);
@@ -507,6 +562,7 @@ function FlowerWords({ atlas }) {
     side: DoubleSide,
   }), [atlas, cameraVectors, headFrame, petalUniforms, themeColors]);
   const { camera } = useThree();
+  const { size } = useThree();
   const group = useRef(null);
   const materialRef = useRef(null);
 
@@ -518,6 +574,21 @@ function FlowerWords({ atlas }) {
     geometry.dispose();
     material.dispose();
   }, [geometry, material]);
+
+  useEffect(() => {
+    const reducedMotion = !developmentTimeOverride
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    registerPhrasePicker((x, y) => findPhraseAtScreenPosition(
+      points,
+      camera,
+      size.width,
+      size.height,
+      x,
+      y,
+      getFlowerTwirlAngle(reducedMotion ? FINAL_SHOT.zoomOutEndsAt : animationClockSeconds),
+    ));
+    return () => registerPhrasePicker(null);
+  }, [camera, points, registerPhrasePicker, size.height, size.width]);
 
   useFrame(() => {
     if (materialRef.current) {
