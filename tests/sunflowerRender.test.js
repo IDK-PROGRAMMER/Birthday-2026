@@ -27,19 +27,17 @@ test('uploads 22,000 instances with fresh instance attributes', () => {
   const geometry = createWordGeometry(createSunflowerShape(), atlasPhrases);
 
   expect(geometry.instanceCount).toBe(22000);
+  expect(Object.keys(geometry.attributes)).toHaveLength(10);
+  expect(Object.keys(geometry.attributes).length).toBeLessThanOrEqual(12);
   for (const attributeName of [
     'aPosition',
+    'aStartPosition',
     'aDirection',
     'aNormal',
-    'aSize',
+    'aSurface',
     'aAtlasRect',
-    'aColor',
-    'aU',
-    'aV',
-    'aPart',
-    'aPetalBrightness',
-    'aWordBrightness',
-    'aFleck',
+    'aColorPart',
+    'aShade',
   ]) {
     expect(geometry.getAttribute(attributeName).version).toBe(1);
   }

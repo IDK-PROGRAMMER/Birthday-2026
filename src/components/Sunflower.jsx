@@ -13,6 +13,7 @@ import {
 } from 'three';
 import { createPhraseAtlas } from '../lib/phraseAtlas';
 import { createSunflowerShape } from '../lib/sunflowerShape';
+import { sunflowerProgress } from '../lib/sunflowerProgress';
 
 const PART_COLORS = {
   petal: '--color-sunflower-yellow',
@@ -25,6 +26,9 @@ const WHITE_COLOR = '--color-white';
 const PETAL_POINT_COUNTS = [...Array(12).fill(529), ...Array(9).fill(528)];
 const ROTATION_SECONDS_PER_TURN = 60;
 const FLOWER_ROTATION_SPEED = (2 * Math.PI) / ROTATION_SECONDS_PER_TURN;
+const ASSEMBLY_SECONDS = 9;
+const INSTANCED_ATTRIBUTE_SLOT_COUNT = 8;
+let didLogVertexAttributeLimit = false;
 // eslint-disable-next-line react-refresh/only-export-components -- shared by camera fit checks
 export const SUNFLOWER_CAMERA = {
   position: [0, 4.2, 12],
@@ -35,18 +39,16 @@ export const SUNFLOWER_CAMERA = {
 };
 
 const WORD_VERTEX_SHADER = `
-  attribute vec3 aPosition;
+  attribute vec4 aPosition;
+  attribute vec3 aStartPosition;
   attribute vec3 aDirection;
   attribute vec3 aNormal;
-  attribute vec2 aSize;
+  attribute vec4 aSurface;
   attribute vec4 aAtlasRect;
-  attribute vec3 aColor;
-  attribute float aU;
-  attribute float aV;
-  attribute float aPart;
-  attribute float aPetalBrightness;
-  attribute float aWordBrightness;
-  attribute float aFleck;
+  attribute vec4 aColorPart;
+  attribute vec4 aShade;
+  uniform float progress;
+  uniform float time;
   varying vec2 vAtlasUv;
   varying vec3 vColor;
   varying float vU;
@@ -58,18 +60,39 @@ const WORD_VERTEX_SHADER = `
   varying vec3 vNormal;
 
   void main() {
-    vec2 localPosition = position.xy * aSize;
+    vec2 localPosition = position.xy * aSurface.xy;
+    float gather = smoothstep(0.18, 0.55, progress);
+    float driftAmount = 1.0 - smoothstep(0.0, 0.2, progress);
+    vec3 drift = vec3(
+      sin(time * 0.8 + aPosition.w),
+      cos(time * 0.63 + aPosition.w * 1.3),
+      sin(time * 0.51 + aPosition.w * 0.7)
+    ) * 0.16 * driftAmount;
+    vec3 finalPosition = aPosition.xyz;
+    vec3 gatherPosition = finalPosition;
+    if (aColorPart.w < 0.5) {
+      gatherPosition = vec3(
+        finalPosition.x * 0.18,
+        0.18 + finalPosition.y * 0.18,
+        -0.05 + finalPosition.z * 0.25
+      );
+    }
+    vec3 assembled = mix(aStartPosition + drift, gatherPosition, gather);
+    if (aColorPart.w < 0.5) {
+      float bloom = smoothstep(0.55 + aShade.w, 1.0, progress);
+      assembled = mix(assembled, finalPosition, bloom);
+    }
     vec3 tangent = normalize(aDirection - aNormal * dot(aDirection, aNormal));
     vec3 across = normalize(cross(aNormal, tangent));
-    vec3 wordPosition = aPosition + tangent * localPosition.x + across * localPosition.y;
+    vec3 wordPosition = assembled + tangent * localPosition.x + across * localPosition.y;
     vAtlasUv = aAtlasRect.xy + uv * aAtlasRect.zw;
-    vColor = aColor;
-    vU = aU;
-    vV = aV;
-    vPart = aPart;
-    vPetalBrightness = aPetalBrightness;
-    vWordBrightness = aWordBrightness;
-    vFleck = aFleck;
+    vColor = aColorPart.rgb;
+    vU = aSurface.z;
+    vV = aSurface.w;
+    vPart = aColorPart.w;
+    vPetalBrightness = aShade.x;
+    vWordBrightness = aShade.y;
+    vFleck = aShade.z;
     vNormal = normalize(mat3(modelMatrix) * aNormal);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(wordPosition, 1.0);
   }
@@ -174,12 +197,30 @@ export function Sunflower() {
         dpr={[1, 1.5]}
         gl={{ antialias: true, alpha: true }}
       >
+        <FlowerAttributeDiagnostics />
         <FlowerCamera />
-        {atlas && <FlowerWords atlas={atlas} />}
+        {atlas && <>
+          <AssemblyProgressDriver />
+          <FlowerWords atlas={atlas} />
+        </>}
         <DriftingStars />
       </Canvas>
     </section>
   );
+}
+
+function FlowerAttributeDiagnostics() {
+  const { gl } = useThree();
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || didLogVertexAttributeLimit) return;
+    didLogVertexAttributeLimit = true;
+    console.info(
+      `[Sunflower] Renderer max vertex attributes: ${gl.capabilities.maxAttributes}; flower uses ${INSTANCED_ATTRIBUTE_SLOT_COUNT + 2}.`,
+    );
+  }, [gl]);
+
+  return null;
 }
 
 function FlowerCamera() {
@@ -216,6 +257,8 @@ function FlowerWords({ atlas }) {
   const material = useMemo(() => new ShaderMaterial({
     uniforms: {
       map: { value: atlas.texture },
+      progress: { value: 0 },
+      time: { value: 0 },
       whiteColor: { value: themeColors.white },
       brownColor: { value: themeColors.disc },
     },
@@ -229,6 +272,11 @@ function FlowerWords({ atlas }) {
   const viewport = useThree((state) => state.viewport);
   const scale = getFlowerScale(viewport.width, viewport.height);
   const group = useRef(null);
+  const materialRef = useRef(null);
+
+  useEffect(() => {
+    materialRef.current = material;
+  }, [material]);
 
   useEffect(() => () => {
     geometry.dispose();
@@ -236,6 +284,10 @@ function FlowerWords({ atlas }) {
   }, [geometry, material]);
 
   useFrame((_, delta) => {
+    if (materialRef.current) {
+      materialRef.current.uniforms.progress.value = sunflowerProgress.current;
+      materialRef.current.uniforms.time.value += delta;
+    }
     if (group.current) group.current.rotation.y += delta * FLOWER_ROTATION_SPEED;
   });
 
@@ -244,6 +296,42 @@ function FlowerWords({ atlas }) {
       <mesh geometry={geometry} material={material} frustumCulled={false} />
     </group>
   );
+}
+
+function AssemblyProgressDriver() {
+  const elapsedRef = useRef(0);
+  const motionPreferenceRef = useRef(null);
+
+  useEffect(() => {
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    motionPreferenceRef.current = motionPreference;
+    elapsedRef.current = 0;
+    sunflowerProgress.current = motionPreference.matches ? 1 : 0;
+
+    function handleMotionChange(event) {
+      if (event.matches) {
+        elapsedRef.current = ASSEMBLY_SECONDS;
+        sunflowerProgress.current = 1;
+      } else {
+        elapsedRef.current = 0;
+        sunflowerProgress.current = 0;
+      }
+    }
+
+    motionPreference.addEventListener('change', handleMotionChange);
+    return () => motionPreference.removeEventListener('change', handleMotionChange);
+  }, []);
+
+  useFrame((_, delta) => {
+    if (motionPreferenceRef.current?.matches) {
+      sunflowerProgress.current = 1;
+      return;
+    }
+    elapsedRef.current = Math.min(ASSEMBLY_SECONDS, elapsedRef.current + delta);
+    sunflowerProgress.current = elapsedRef.current / ASSEMBLY_SECONDS;
+  });
+
+  return null;
 }
 
 function DriftingStars() {
@@ -290,54 +378,53 @@ export function createWordGeometry(points, atlasPhrases) {
   ], 2));
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
 
-  const positions = new Float32Array(points.length * 3);
+  const positions = new Float32Array(points.length * 4);
+  const startPositions = new Float32Array(points.length * 3);
   const directions = new Float32Array(points.length * 3);
   const normals = new Float32Array(points.length * 3);
-  const sizes = new Float32Array(points.length * 2);
+  const surfaceData = new Float32Array(points.length * 4);
   const rectangles = new Float32Array(points.length * 4);
-  const colors = new Float32Array(points.length * 3);
-  const surfaceU = new Float32Array(points.length);
-  const surfaceV = new Float32Array(points.length);
-  const parts = new Float32Array(points.length);
-  const petalBrightness = new Float32Array(points.length);
-  const wordBrightness = new Float32Array(points.length);
-  const flecks = new Float32Array(points.length);
+  const colorParts = new Float32Array(points.length * 4);
+  const shades = new Float32Array(points.length * 4);
   const themeColors = getThemeColors();
 
   points.forEach((point, index) => {
     const phrase = atlasPhrases[point.language];
     const wordSize = calculateWordSize(point, phrase);
-    positions.set([point.position.x, point.position.y, point.position.z], index * 3);
+    const driftSeed = stableVariation(index + 947) * Math.PI * 2;
+    positions.set([point.position.x, point.position.y, point.position.z, driftSeed], index * 4);
+    startPositions.set([
+      (stableVariation(index + 301) - 0.5) * 9,
+      (stableVariation(index + 521) - 0.5) * 12,
+      (stableVariation(index + 743) - 0.5) * 4,
+    ], index * 3);
     directions.set([point.direction.x, point.direction.y, point.direction.z], index * 3);
     normals.set([point.normal.x, point.normal.y, point.normal.z], index * 3);
-    sizes.set([wordSize.width, wordSize.height], index * 2);
+    surfaceData.set([wordSize.width, wordSize.height, point.u, point.v], index * 4);
     rectangles.set([
       phrase.u,
       1 - phrase.v - phrase.vHeight,
       phrase.uWidth,
       phrase.vHeight,
     ], index * 4);
-    themeColors[point.part].toArray(colors, index * 3);
-    surfaceU[index] = point.u;
-    surfaceV[index] = point.v;
-    parts[index] = partNumber(point.part);
-    petalBrightness[index] = 0.96 + stableVariation(point.petalNumber + 41) * 0.08;
-    wordBrightness[index] = 0.96 + stableVariation(index + 107) * 0.08;
-    flecks[index] = point.part === 'disc' && stableVariation(index + 821) > 0.79 ? 1 : 0;
+    themeColors[point.part].toArray(colorParts, index * 4);
+    colorParts[index * 4 + 3] = partNumber(point.part);
+    shades.set([
+      0.96 + stableVariation(point.petalNumber + 41) * 0.08,
+      0.96 + stableVariation(index + 107) * 0.08,
+      point.part === 'disc' && stableVariation(index + 821) > 0.79 ? 1 : 0,
+      point.part === 'petal' ? (point.petalNumber / 20) * 0.12 : 0,
+    ], index * 4);
   });
 
-  setInstanceAttribute(geometry, 'aPosition', positions, 3);
+  setInstanceAttribute(geometry, 'aPosition', positions, 4);
+  setInstanceAttribute(geometry, 'aStartPosition', startPositions, 3);
   setInstanceAttribute(geometry, 'aDirection', directions, 3);
   setInstanceAttribute(geometry, 'aNormal', normals, 3);
-  setInstanceAttribute(geometry, 'aSize', sizes, 2);
+  setInstanceAttribute(geometry, 'aSurface', surfaceData, 4);
   setInstanceAttribute(geometry, 'aAtlasRect', rectangles, 4);
-  setInstanceAttribute(geometry, 'aColor', colors, 3);
-  setInstanceAttribute(geometry, 'aU', surfaceU, 1);
-  setInstanceAttribute(geometry, 'aV', surfaceV, 1);
-  setInstanceAttribute(geometry, 'aPart', parts, 1);
-  setInstanceAttribute(geometry, 'aPetalBrightness', petalBrightness, 1);
-  setInstanceAttribute(geometry, 'aWordBrightness', wordBrightness, 1);
-  setInstanceAttribute(geometry, 'aFleck', flecks, 1);
+  setInstanceAttribute(geometry, 'aColorPart', colorParts, 4);
+  setInstanceAttribute(geometry, 'aShade', shades, 4);
   geometry.instanceCount = points.length;
   return geometry;
 }
