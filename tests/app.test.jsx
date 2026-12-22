@@ -25,6 +25,8 @@ test('shows the exact waiting prompt and one tap moves to home', () => {
 
   expect(screen.queryByText('Tap to begin... 😇')).toBeNull();
   expect(screen.getByRole('main', { name: 'Home' })).toBeTruthy();
+  expect(screen.getByRole('heading', { name: 'happy birthday hasiniiii!!!!' })).toBeTruthy();
+  expect(screen.getByPlaceholderText('Type the password')).toBeTruthy();
 });
 
 test('refreshing on the letter hash returns to the waiting screen', () => {

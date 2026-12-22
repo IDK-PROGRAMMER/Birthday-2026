@@ -1,7 +1,6 @@
 .tap-screen,
 .home-screen {
   position: relative;
-  overflow: hidden;
 }
 
 .sunflower-stage {
@@ -37,12 +36,96 @@
   z-index: 1;
 }
 
+.home-counters {
+  position: fixed;
+  top: 3.85rem;
+  right: 1rem;
+  z-index: 2;
+  color: var(--color-white);
+  font-size: 0.68rem;
+  line-height: 1.35;
+  text-align: right;
+  pointer-events: none;
+}
+
+.home-counters strong {
+  font-weight: 600;
+}
+
+.home-credit {
+  margin-top: 0.2rem;
+  font-size: 0.62rem;
+  opacity: 0.75;
+}
+
 .home-screen {
-  display: grid;
+  overflow-x: clip;
+  color: var(--color-white);
+  background: var(--color-black);
+  transition: opacity 500ms ease;
+}
+
+.home-screen-fading {
+  opacity: 0;
+}
+
+.flower-page-section {
+  position: relative;
+  height: 100vh;
+  height: 100dvh;
+}
+
+.greeting-section {
+  display: flex;
   min-height: 100vh;
   min-height: 100dvh;
-  place-items: center;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5rem;
+  padding: 5rem 1.5rem;
+  text-align: center;
+}
+
+.greeting-section h1 {
+  margin: 0;
+  color: var(--color-white);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: clamp(1.8rem, 7vw, 3.5rem);
+  font-weight: 400;
+}
+
+.letter-screen {
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 6rem 1.5rem 4rem;
+  color: var(--color-white);
   background: var(--color-black);
+  animation: letter-fade-in 500ms ease both;
+}
+
+.letter-content {
+  width: min(42rem, 100%);
+  margin: 0 auto;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 1.125rem;
+  line-height: 1.7;
+}
+
+.letter-paragraph {
+  margin: 0 0 1.4em;
+  white-space: pre-wrap;
+}
+
+.text-white { color: var(--color-white); }
+.text-yellow { color: var(--color-sunflower-yellow); }
+.text-brown { color: var(--color-brown); }
+.text-green { color: var(--color-leaf-green); }
+
+@keyframes letter-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .tap-screen {
@@ -89,11 +172,30 @@
     transition: none;
   }
 
+  .home-screen,
+  .letter-screen {
+    animation: none;
+    transition: none;
+  }
+
   .tap-prompt {
     animation: none;
   }
 
   .scroll-hint {
     transition: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .home-counters {
+    top: 3.6rem;
+    right: 0.75rem;
+    font-size: 0.58rem;
+    line-height: 1.25;
+  }
+
+  .home-credit {
+    font-size: 0.55rem;
   }
 }
