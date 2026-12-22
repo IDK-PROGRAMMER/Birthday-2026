@@ -15,6 +15,7 @@ const PART_COUNTS = {
 
 const PETAL_BASE_RADIUS = 0.54;
 const HEAD_RADIUS = PETAL_BASE_RADIUS + PETAL_LAYERS[0].length;
+const CLOSED_BUD_RADIUS = HEAD_RADIUS * 0.4;
 const STEM_LENGTH = HEAD_RADIUS * 4;
 const STEM_RADIUS = HEAD_RADIUS * 0.03;
 const STEM_CURVE = STEM_RADIUS * 2;
@@ -90,9 +91,18 @@ function addDisc(points) {
 
     points.push({
       position: { x: radius * Math.cos(angle), y: radius * Math.sin(angle), z: bowl },
+      closedPosition: {
+        x: radius * Math.cos(angle) * 0.15,
+        y: 0.55 + radius * Math.sin(angle) * 0.15,
+        z: radius * Math.sin(angle) * 0.15,
+        w: 0,
+      },
       direction: normalize({ x: -Math.sin(angle), y: Math.cos(angle), z: 0 }),
       normal: normalize({ x: -edgeSlope * Math.cos(angle), y: -edgeSlope * Math.sin(angle), z: 1 }),
+      closedDirection: normalize({ x: -Math.sin(angle), y: 0, z: Math.cos(angle) }),
+      closedNormal: normalize({ x: Math.cos(angle), y: 0, z: Math.sin(angle) }),
       part: 'disc',
+      startTime: getArrivalStartTime('disc', radius / discRadius),
       u: radius / discRadius,
       v: ((angle / (Math.PI * 2)) % 1) * 2 - 1,
       petalNumber: -1,
@@ -120,9 +130,13 @@ function addStem(points, random) {
           y: -0.18 - u * STEM_LENGTH,
           z: radialZ,
         },
+        closedPosition: { x: centerX + radialX, y: -0.18 - u * STEM_LENGTH, z: radialZ, w: 0 },
         direction: normalize({ x: slopeX, y: -STEM_LENGTH, z: 0 }),
         normal: normalize({ x: Math.cos(angle), y: 0, z: Math.sin(angle) }),
+        closedDirection: normalize({ x: slopeX, y: -STEM_LENGTH, z: 0 }),
+        closedNormal: normalize({ x: Math.cos(angle), y: 0, z: Math.sin(angle) }),
         part: 'stem',
+        startTime: getArrivalStartTime('stem', u),
         u,
         v,
         petalNumber: -1,
@@ -240,20 +254,62 @@ function addLeafSurface({
       { x: acrossDistance * -Math.sin(angle), y: acrossDistance * Math.cos(angle), z: dzDv },
     );
 
-    points.push({
-      position: {
+    const position = {
         x: base.x + (baseRadius + petalLength) * Math.cos(angle) - twistedAcross * Math.sin(angle),
         y: base.y + (baseRadius + petalLength) * Math.sin(angle) + twistedAcross * Math.cos(angle),
         z,
-      },
-      direction: normalize({ x: tangentX, y: tangentY, z: rise * Math.PI * 0.72 * Math.cos(u * Math.PI * 0.72) }),
+      };
+    const direction = normalize({ x: tangentX, y: tangentY, z: rise * Math.PI * 0.72 * Math.cos(u * Math.PI * 0.72) });
+    const closedPose = part === 'petal'
+      ? getClosedPetalPose(angle, u, v, petalNumber)
+      : { position: { ...position, w: 0 }, direction, normal };
+
+    points.push({
+      position,
+      closedPosition: closedPose.position,
+      direction,
       normal,
+      closedDirection: closedPose.direction,
+      closedNormal: closedPose.normal ?? normal,
       part,
+      startTime: getArrivalStartTime(part, u),
       u,
       v,
       petalNumber,
     });
   }
+}
+
+function getClosedPetalPose(angle, u, v, petalNumber) {
+  const radialShape = Math.sqrt(Math.max(0, 1 - ((u - 0.45) / 0.55) ** 2));
+  const radius = CLOSED_BUD_RADIUS * radialShape;
+  const around = angle + v * 0.25;
+  const bloomDelay = 6 + (petalNumber < 13 ? 0 : 0.15 + ((petalNumber - 13) / 7) * 1.2)
+    + stableVariation(petalNumber + 1901) * 0.15;
+
+  return {
+    position: {
+      x: radius * Math.cos(around),
+      y: -0.28 + u * 1.85,
+      z: radius * Math.sin(around),
+      w: bloomDelay,
+    },
+    direction: { x: 0, y: 1, z: 0 },
+    normal: { x: Math.cos(around), y: 0, z: Math.sin(around) },
+  };
+}
+
+function stableVariation(value) {
+  const sample = Math.sin(value * 127.1 + 311.7) * 43758.5453;
+  return sample - Math.floor(sample);
+}
+
+function getArrivalStartTime(part, u) {
+  if (part === 'stem') return 2 + (1 - u) * 3;
+  if (part === 'leaf') return 3.5 + u * 1.0;
+  if (part === 'disc') return 4.25 + u * 0.35;
+  if (part === 'petal') return 4.5 + u * 1.1;
+  return 4.1 + u * 0.25;
 }
 
 function surfaceNormal(along, across) {

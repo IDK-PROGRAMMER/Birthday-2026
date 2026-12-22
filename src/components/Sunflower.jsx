@@ -27,10 +27,10 @@ const WHITE_COLOR = '--color-white';
 const PETAL_POINT_COUNTS = [...Array(12).fill(529), ...Array(9).fill(528)];
 const ROTATION_SECONDS_PER_TURN = 60;
 const FLOWER_ROTATION_SPEED = (2 * Math.PI) / ROTATION_SECONDS_PER_TURN;
-const ASSEMBLY_SECONDS = 9;
-const INSTANCED_ATTRIBUTE_SLOT_COUNT = 7;
-const SCATTER_DURATION_MIN = 1.5;
-const SCATTER_DURATION_RANGE = 1.5;
+const ASSEMBLY_SECONDS = 9.5;
+const BLOOM_START_SECONDS = 6;
+const BLOOM_DURATION_SECONDS = 3.5;
+const INSTANCED_ATTRIBUTE_SLOT_COUNT = 10;
 let didLogVertexAttributeLimit = false;
 // eslint-disable-next-line react-refresh/only-export-components -- shared by camera fit checks
 export const SUNFLOWER_CAMERA = {
@@ -49,7 +49,11 @@ const WORD_VERTEX_SHADER = `
   attribute vec4 aAtlasRect;
   attribute vec4 aColorPart;
   attribute vec4 aShade;
+  attribute vec4 aClosedPosition;
+  attribute vec3 aClosedDirection;
+  attribute vec3 aClosedNormal;
   uniform float progress;
+  uniform float bloom;
   uniform float time;
   uniform vec3 cameraPositionWorld;
   uniform vec3 cameraForward;
@@ -74,8 +78,8 @@ const WORD_VERTEX_SHADER = `
 
   void main() {
     float instanceId = aPosition.w;
-    float startTime = 1.0 + hash(instanceId + 13.0) * 5.0;
-    float duration = ${SCATTER_DURATION_MIN.toFixed(1)} + hash(instanceId + 29.0) * ${SCATTER_DURATION_RANGE.toFixed(1)};
+    float startTime = aShade.w;
+  float duration = min(2.0, max(0.35, 6.0 - startTime));
     float elapsed = progress * ${ASSEMBLY_SECONDS.toFixed(1)};
     float flightRaw = clamp((elapsed - startTime) / duration, 0.0, 1.0);
     float flight = flightRaw * flightRaw * (3.0 - 2.0 * flightRaw);
@@ -84,9 +88,20 @@ const WORD_VERTEX_SHADER = `
     float isStarted = step(startTime, elapsed);
     float visible = max(isPrelude * (1.0 - isStarted), isStarted);
     vec3 finalLocal = aPosition.xyz;
-    vec3 finalPosition = (modelMatrix * vec4(finalLocal, 1.0)).xyz;
-    vec3 finalTangent = normalize(mat3(modelMatrix) * aDirection);
-    vec3 finalNormal = normalize(mat3(modelMatrix) * aNormal);
+    vec3 openPosition = (modelMatrix * vec4(finalLocal, 1.0)).xyz;
+    vec3 closedPosition = (modelMatrix * vec4(aClosedPosition.xyz, 1.0)).xyz;
+    float animationSeconds = ${BLOOM_START_SECONDS.toFixed(1)} + bloom * ${BLOOM_DURATION_SECONDS.toFixed(1)};
+    float petalPhase = clamp((animationSeconds - aClosedPosition.w) / 2.0, 0.0, 1.0);
+    float petalBloom = 1.0 - (1.0 - petalPhase) * (1.0 - petalPhase);
+    float discDelay = 7.7 + aSurface.z * 0.8;
+    float discPhase = clamp((animationSeconds - discDelay) / 1.0, 0.0, 1.0);
+    float discBloom = 1.0 - (1.0 - discPhase) * (1.0 - discPhase);
+    float pointBloom = bloom;
+    if (aColorPart.w < 0.5) pointBloom = petalBloom;
+    else if (aColorPart.w > 0.5 && aColorPart.w < 1.5) pointBloom = discBloom;
+    vec3 finalPosition = mix(closedPosition, openPosition, pointBloom);
+    vec3 finalTangent = normalize(mat3(modelMatrix) * mix(aClosedDirection, aDirection, pointBloom));
+    vec3 finalNormal = normalize(mat3(modelMatrix) * mix(aClosedNormal, aNormal, pointBloom));
     vec3 startCenter = cameraPositionWorld + cameraForward * 8.0;
     vec3 scatterOffset = cameraRight * ((hash(instanceId + 47.0) - 0.5) * scatterViewSize.x * 3.0)
       + cameraUp * ((hash(instanceId + 71.0) - 0.5) * scatterViewSize.y * 3.0)
@@ -316,6 +331,7 @@ function FlowerWords({ atlas }) {
       map: { value: atlas.texture },
       progress: { value: 0 },
       time: { value: 0 },
+      bloom: { value: 0 },
       whiteColor: { value: themeColors.white },
       brownColor: { value: themeColors.disc },
       cameraPositionWorld: { value: cameraVectors.position },
@@ -351,6 +367,9 @@ function FlowerWords({ atlas }) {
       const uniforms = materialRef.current.uniforms;
       uniforms.progress.value = sunflowerProgress.current;
       uniforms.time.value += delta;
+      const elapsed = sunflowerProgress.current * ASSEMBLY_SECONDS;
+      uniforms.bloom.value = Math.max(0, Math.min(1,
+        (elapsed - BLOOM_START_SECONDS) / BLOOM_DURATION_SECONDS));
       camera.getWorldDirection(cameraVectors.forward);
       cameraVectors.position.copy(camera.position);
       cameraVectors.right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
@@ -451,6 +470,9 @@ export function createWordGeometry(points, atlasPhrases) {
   const positions = new Float32Array(points.length * 4);
   const directions = new Float32Array(points.length * 3);
   const normals = new Float32Array(points.length * 3);
+  const closedPositions = new Float32Array(points.length * 4);
+  const closedDirections = new Float32Array(points.length * 3);
+  const closedNormals = new Float32Array(points.length * 3);
   const surfaceData = new Float32Array(points.length * 4);
   const rectangles = new Float32Array(points.length * 4);
   const colorParts = new Float32Array(points.length * 4);
@@ -463,6 +485,14 @@ export function createWordGeometry(points, atlasPhrases) {
     positions.set([point.position.x, point.position.y, point.position.z, index], index * 4);
     directions.set([point.direction.x, point.direction.y, point.direction.z], index * 3);
     normals.set([point.normal.x, point.normal.y, point.normal.z], index * 3);
+    closedPositions.set([
+      point.closedPosition.x,
+      point.closedPosition.y,
+      point.closedPosition.z,
+      point.closedPosition.w,
+    ], index * 4);
+    closedDirections.set([point.closedDirection.x, point.closedDirection.y, point.closedDirection.z], index * 3);
+    closedNormals.set([point.closedNormal.x, point.closedNormal.y, point.closedNormal.z], index * 3);
     surfaceData.set([wordSize.width, wordSize.height, point.u, point.v], index * 4);
     rectangles.set([
       phrase.u,
@@ -476,13 +506,16 @@ export function createWordGeometry(points, atlasPhrases) {
       0.96 + stableVariation(point.petalNumber + 41) * 0.08,
       0.96 + stableVariation(index + 107) * 0.08,
       point.part === 'disc' && stableVariation(index + 821) > 0.79 ? 1 : 0,
-      point.part === 'petal' ? (point.petalNumber / 20) * 0.12 : 0,
+      point.startTime,
     ], index * 4);
   });
 
   setInstanceAttribute(geometry, 'aPosition', positions, 4);
   setInstanceAttribute(geometry, 'aDirection', directions, 3);
   setInstanceAttribute(geometry, 'aNormal', normals, 3);
+  setInstanceAttribute(geometry, 'aClosedPosition', closedPositions, 4);
+  setInstanceAttribute(geometry, 'aClosedDirection', closedDirections, 3);
+  setInstanceAttribute(geometry, 'aClosedNormal', closedNormals, 3);
   setInstanceAttribute(geometry, 'aSurface', surfaceData, 4);
   setInstanceAttribute(geometry, 'aAtlasRect', rectangles, 4);
   setInstanceAttribute(geometry, 'aColorPart', colorParts, 4);

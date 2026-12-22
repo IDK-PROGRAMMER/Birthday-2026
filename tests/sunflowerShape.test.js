@@ -9,13 +9,59 @@ test('returns 22,000 surface points across all four flower parts', () => {
 
   expect(points).toHaveLength(22000);
   expect(counts).toEqual({ petal: 11100, disc: 3300, stem: 2640, leaf: 3960, sepal: 1000 });
-  expect(points.every(({ position, direction, normal, u, v, petalNumber, language }) => (
-    position && direction && Number.isFinite(u) && Number.isFinite(v)
+  expect(points.every(({ position, direction, normal, closedPosition, closedDirection, closedNormal, startTime, u, v, petalNumber, language }) => (
+    position && direction && closedPosition && closedDirection && closedNormal
+    && Number.isFinite(startTime) && Number.isFinite(u) && Number.isFinite(v)
     && Object.values(position).every(Number.isFinite)
     && Object.values(direction).every(Number.isFinite)
     && Object.values(normal).every(Number.isFinite)
+    && Object.values(closedPosition).every(Number.isFinite)
+    && Object.values(closedDirection).every(Number.isFinite)
+    && Object.values(closedNormal).every(Number.isFinite)
     && Number.isInteger(petalNumber) && Number.isInteger(language)
   ))).toBe(true);
+});
+
+test('stages arrivals from the bottom of the stem through leaves, disc and petals', () => {
+  const points = createSunflowerShape(42);
+  const stem = points.filter(({ part }) => part === 'stem');
+  const leaves = points.filter(({ part }) => part === 'leaf');
+  const disc = points.filter(({ part }) => part === 'disc');
+  const petals = points.filter(({ part }) => part === 'petal');
+  const lowestStem = stem.reduce((lowest, point) => (point.u > lowest.u ? point : lowest));
+  const highestStem = stem.reduce((highest, point) => (point.u < highest.u ? point : highest));
+  const lowestLeaf = leaves.reduce((lowest, point) => (point.u < lowest.u ? point : lowest));
+  const highestLeaf = leaves.reduce((highest, point) => (point.u > highest.u ? point : highest));
+
+  expect(lowestStem.startTime).toBeCloseTo(2, 1);
+  expect(highestStem.startTime).toBeGreaterThan(4.8);
+  expect(lowestLeaf.startTime).toBeCloseTo(3.5, 1);
+  expect(highestLeaf.startTime).toBeCloseTo(4.5, 1);
+  expect(Math.min(...disc.map(({ startTime }) => startTime))).toBeGreaterThan(4.2);
+  expect(Math.min(...petals.map(({ startTime }) => startTime))).toBeGreaterThan(4.5);
+  expect(Math.max(...petals.map(({ startTime }) => startTime))).toBeLessThanOrEqual(6);
+});
+
+test('keeps the closed bud between 30% and 50% of the open head width', () => {
+  const petals = createSunflowerShape(42).filter(({ part }) => part === 'petal');
+  const openXs = petals.map(({ position }) => position.x);
+  const closedXs = petals.map(({ closedPosition }) => closedPosition.x);
+  const openWidth = Math.max(...openXs) - Math.min(...openXs);
+  const closedWidth = Math.max(...closedXs) - Math.min(...closedXs);
+
+  expect(closedWidth / openWidth).toBeGreaterThanOrEqual(0.3);
+  expect(closedWidth / openWidth).toBeLessThanOrEqual(0.5);
+});
+
+test('gives every closed position four finite components including its bloom delay', () => {
+  const points = createSunflowerShape(23);
+
+  expect(points.every(({ closedPosition }) => (
+    Object.values(closedPosition).length === 4
+    && Object.values(closedPosition).every(Number.isFinite)
+  ))).toBe(true);
+  expect(points.filter(({ part }) => part !== 'petal')
+    .every(({ closedPosition }) => closedPosition.w === 0)).toBe(true);
 });
 
 test('fits the point bounds inside the starting phone camera view', () => {
