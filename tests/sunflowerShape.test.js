@@ -1,12 +1,23 @@
 import { PerspectiveCamera, Vector3 } from 'three';
 import { expect, test } from 'vitest';
-import { getFlowerScale, SUNFLOWER_CAMERA } from '../src/components/Sunflower';
+import {
+  FRAMING,
+  getFramingDistance,
+  getFramingWidthFraction,
+  SUNFLOWER_CAMERA,
+} from '../src/components/Sunflower';
 import {
   createPetalData,
   createSunflowerShape,
+  getHeadDiameter,
+  getHeadFrame,
+  getStemLength,
   getPetalAngleAt,
   PETALS,
   rotatePointAroundHinge,
+  stemPoint,
+  stemTangent,
+  STEM_BEND,
 } from '../src/lib/sunflowerShape';
 
 test('returns 22,000 surface points across all four flower parts', () => {
@@ -33,8 +44,8 @@ test('stages arrivals from the bottom of the stem through leaves, disc and petal
   const leaves = points.filter(({ part }) => part === 'leaf');
   const disc = points.filter(({ part }) => part === 'disc');
   const petals = points.filter(({ part }) => part === 'petal');
-  const lowestStem = stem.reduce((lowest, point) => (point.u > lowest.u ? point : lowest));
-  const highestStem = stem.reduce((highest, point) => (point.u < highest.u ? point : highest));
+  const lowestStem = stem.reduce((lowest, point) => (point.u < lowest.u ? point : lowest));
+  const highestStem = stem.reduce((highest, point) => (point.u > highest.u ? point : highest));
   const lowestLeaf = leaves.reduce((lowest, point) => (point.u < lowest.u ? point : lowest));
   const highestLeaf = leaves.reduce((highest, point) => (point.u > highest.u ? point : highest));
 
@@ -47,17 +58,73 @@ test('stages arrivals from the bottom of the stem through leaves, disc and petal
   expect(Math.max(...petals.map(({ startTime }) => startTime))).toBeLessThanOrEqual(6);
 });
 
-test('centres the petal hinges within five percent of the disc axis and stem top', () => {
-  const hingeCenter = PETALS.reduce((center, { hinge }) => ({
-    x: center.x + hinge.x / PETALS.length,
-    y: center.y + hinge.y / PETALS.length,
-    z: center.z + hinge.z / PETALS.length,
-  }), { x: 0, y: 0, z: 0 });
-  const headRadius = 0.54 + 1.45;
-  const stemTop = { x: 0, y: -0.18, z: 0 };
+test('builds a continuous arcing stem with the configured neck tangent', () => {
+  const tipAngle = Math.acos(stemTangent(1).y) * 180 / Math.PI;
+  let largestStep = 0;
+  let largestAngleStep = 0;
+  let previousAngle = Math.acos(stemTangent(0).y) * 180 / Math.PI;
+  let previous = stemPoint(0);
+  for (let index = 1; index <= 1000; index += 1) {
+    const progress = index / 1000;
+    const point = stemPoint(progress);
+    const tangentAngle = Math.acos(stemTangent(progress).y) * 180 / Math.PI;
+    largestStep = Math.max(largestStep, Math.hypot(point.x - previous.x, point.y - previous.y, point.z - previous.z));
+    largestAngleStep = Math.max(largestAngleStep, Math.abs(tangentAngle - previousAngle));
+    previous = point;
+    previousAngle = tangentAngle;
+  }
 
-  expect(Math.hypot(hingeCenter.x, hingeCenter.y)).toBeLessThan(headRadius * 0.05);
-  expect(Math.hypot(hingeCenter.x - stemTop.x, hingeCenter.y - stemTop.y, hingeCenter.z)).toBeLessThan(headRadius * 0.05);
+  expect(tipAngle).toBeCloseTo(STEM_BEND.tipAngleFromVerticalDegrees, 1);
+  expect(largestAngleStep).toBeLessThan(8);
+  expect(largestStep).toBeLessThan(getStemLength() / 100);
+  expect(stemPoint(0).y).toBeCloseTo(0, 8);
+  const sampledLength = Array.from({ length: 1000 }, (_, index) => {
+    const first = stemPoint(index / 1000);
+    const second = stemPoint((index + 1) / 1000);
+    return Math.hypot(second.x - first.x, second.y - first.y, second.z - first.z);
+  }).reduce((total, segment) => total + segment, 0);
+  expect(sampledLength).toBeCloseTo(getHeadDiameter() * 1.4, 1);
+});
+
+test('centres the head back on the stem neck and aims its disc normal outward and down', () => {
+  const headFrame = getHeadFrame();
+  const disc = createSunflowerShape(42).filter(({ part }) => part === 'disc');
+  const headRadius = 0.54 + 1.45;
+  const neck = stemPoint(1);
+  const expectedAzimuth = STEM_BEND.bendAzimuthDegrees * Math.PI / 180;
+  const expectedPitch = STEM_BEND.headPitchDownDegrees * Math.PI / 180;
+  const expectedNormal = {
+    x: Math.cos(expectedAzimuth) * Math.cos(expectedPitch),
+    y: -Math.sin(expectedPitch),
+    z: Math.sin(expectedAzimuth) * Math.cos(expectedPitch),
+  };
+
+  expect(Math.hypot(headFrame.center.x - neck.x, headFrame.center.y - neck.y, headFrame.center.z - neck.z))
+    .toBeLessThan(headRadius * 0.02);
+  expect(dot(headFrame.normal, expectedNormal)).toBeGreaterThan(Math.cos(3 * Math.PI / 180));
+  const centralDiscPoint = disc.reduce((nearest, point) => (
+    Math.hypot(point.position.x - headFrame.center.x, point.position.y - headFrame.center.y, point.position.z - headFrame.center.z)
+      < Math.hypot(nearest.position.x - headFrame.center.x, nearest.position.y - headFrame.center.y, nearest.position.z - headFrame.center.z)
+      ? point
+      : nearest
+  ));
+  expect(dot(centralDiscPoint.normal, expectedNormal)).toBeGreaterThan(Math.cos(3 * Math.PI / 180));
+  expect(PETALS.every(({ hinge }) => Number.isFinite(hinge.x + hinge.y + hinge.z))).toBe(true);
+});
+
+test('attaches leaf bases to the curved stem', () => {
+  const points = createSunflowerShape(42);
+  const stemPoints = points.filter(({ part }) => part === 'stem');
+  const leafPoints = points.filter(({ part }) => part === 'leaf');
+  const nearestStemDistance = (leaf) => Math.min(...stemPoints.map(({ position }) => (
+    Math.hypot(leaf.position.x - position.x, leaf.position.y - position.y, leaf.position.z - position.z)
+  )));
+  const distances = [0, 1, 2].map((leafNumber) => Math.min(
+    ...leafPoints.filter((leaf) => leaf.leafNumber === leafNumber).map(nearestStemDistance),
+  ));
+
+  expect(distances).toHaveLength(3);
+  expect(distances.every((distance) => distance < (0.54 + 1.45) * 0.02)).toBe(true);
 });
 
 test('has unit hinge axes and deterministic petal data', () => {
@@ -88,8 +155,9 @@ test('each petal tip moves farther from the disc axis as it opens', () => {
       petal.axis,
       petal.closedAngle - petal.openAngle,
     );
-    const openDistance = Math.hypot(tip.position.x, tip.position.y);
-    const closedDistance = Math.hypot(closedTip.x, closedTip.y);
+    const headFrame = getHeadFrame();
+    const openDistance = distanceFromAxis(tip.position, headFrame.center, headFrame.normal);
+    const closedDistance = distanceFromAxis(closedTip, headFrame.center, headFrame.normal);
 
     expect(closedDistance, `petal ${petal.petalNumber}`).toBeLessThan(openDistance);
   });
@@ -109,7 +177,7 @@ test('keeps a six degree inner-to-outer angle gap at 50 bloom times', () => {
   }
 });
 
-test('fits the point bounds inside the starting phone camera view', () => {
+test('fits every rotation angle inside the phone camera view', () => {
   const points = createSunflowerShape();
   const aspect = 390 / 844;
   const camera = new PerspectiveCamera(SUNFLOWER_CAMERA.fov, aspect, SUNFLOWER_CAMERA.near, SUNFLOWER_CAMERA.far);
@@ -118,16 +186,27 @@ test('fits the point bounds inside the starting phone camera view', () => {
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
 
-  const initialDistance = new Vector3(...SUNFLOWER_CAMERA.position).length();
-  const viewportHeight = 2 * Math.tan((SUNFLOWER_CAMERA.fov * Math.PI) / 360) * initialDistance;
-  const scale = getFlowerScale(viewportHeight * aspect, viewportHeight);
-  const projectedPoints = points.map(({ position }) => (
-    new Vector3(position.x * scale, position.y * scale, position.z * scale).project(camera)
-  ));
+  const target = new Vector3(...SUNFLOWER_CAMERA.target);
+  const cameraDistance = camera.position.distanceTo(target);
+  const viewportHeight = 2 * Math.tan((SUNFLOWER_CAMERA.fov * Math.PI) / 360) * cameraDistance;
+  const scale = getFlowerScale(viewportHeight * aspect, viewportHeight, points);
 
-  expect(projectedPoints.every(({ x, y, z }) => (
-    x >= -1 && x <= 1 && y >= -1 && y <= 1 && z >= -1 && z <= 1
-  ))).toBe(true);
+  for (let sample = 0; sample < 8; sample += 1) {
+    const angle = (sample / 8) * Math.PI * 2;
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    const projectedPoints = points.map(({ position }) => {
+      const rotated = new Vector3(
+        (position.x * cosine + position.z * sine) * scale,
+        position.y * scale,
+        (-position.x * sine + position.z * cosine) * scale,
+      );
+      return rotated.project(camera);
+    });
+    expect(projectedPoints.every(({ x, y, z }) => (
+      x >= -1 && x <= 1 && y >= -1 && y <= 1 && z >= -1 && z <= 1
+    )), `rotation sample ${sample}`).toBe(true);
+  }
 });
 
 test('uses all 118 languages evenly and assigns 21 distinct petals', () => {
@@ -177,4 +256,18 @@ function countBy(points, property) {
     counts[point[property]] = (counts[point[property]] ?? 0) + 1;
     return counts;
   }, {});
+}
+
+function dot(first, second) {
+  return first.x * second.x + first.y * second.y + first.z * second.z;
+}
+
+function distanceFromAxis(point, center, axis) {
+  const offset = { x: point.x - center.x, y: point.y - center.y, z: point.z - center.z };
+  const projection = dot(offset, axis);
+  return Math.hypot(
+    offset.x - axis.x * projection,
+    offset.y - axis.y * projection,
+    offset.z - axis.z * projection,
+  );
 }

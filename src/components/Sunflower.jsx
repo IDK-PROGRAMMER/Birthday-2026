@@ -14,7 +14,14 @@ import {
   Vector4,
 } from 'three';
 import { createPhraseAtlas } from '../lib/phraseAtlas';
-import { createSunflowerShape, PETALS } from '../lib/sunflowerShape';
+import {
+  createSunflowerShape,
+  getHeadDiameter,
+  getHeadFrame,
+  getStemLength,
+  PETALS,
+  stemPoint,
+} from '../lib/sunflowerShape';
 import { sunflowerProgress } from '../lib/sunflowerProgress';
 
 const PART_COLORS = {
@@ -32,14 +39,26 @@ const ASSEMBLY_SECONDS = 10.2;
 const BLOOM_START_SECONDS = 6;
 const BLOOM_DURATION_SECONDS = 4.2;
 const INSTANCED_ATTRIBUTE_SLOT_COUNT = 9;
+const CAMERA_BUILD_SECONDS = 2;
+const STEM_GROWTH_START_SECONDS = 2;
+const STEM_GROWTH_END_SECONDS = 5;
+const FINAL_FRAMING_START_SECONDS = 5;
+const FINAL_FRAMING_END_SECONDS = 6;
+const CAMERA_ELEVATION_RATIO = 0.15;
 let didLogVertexAttributeLimit = false;
+let flowerRotationRadians = 0;
+// eslint-disable-next-line react-refresh/only-export-components -- shared by camera framing checks
+export const FRAMING = {
+  headWidthFractionLaptop: 0.6,
+  headWidthFractionPhone: 0.85,
+};
 // eslint-disable-next-line react-refresh/only-export-components -- shared by camera fit checks
 export const SUNFLOWER_CAMERA = {
-  position: [0, 4.2, 12],
+  position: [0, 0, 10],
   fov: 40,
   near: 0.1,
   far: 40,
-  target: [0, -2.8, 0],
+  target: [0, 0, 0],
 };
 
 const WORD_VERTEX_SHADER = `
@@ -351,24 +370,22 @@ function FlowerAttributeDiagnostics() {
 function FlowerCamera() {
   const { camera, gl } = useThree();
   const controlsRef = useRef(null);
-  const cameraProgress = useRef(0);
-  const finalPosition = useMemo(() => new Vector3(...SUNFLOWER_CAMERA.position), []);
-  const initialPosition = useMemo(() => {
-    const target = new Vector3(...SUNFLOWER_CAMERA.target);
-    return target.add(finalPosition.clone().sub(target).multiplyScalar(1.3));
-  }, [finalPosition]);
+  const { size } = useThree();
+  const aspect = size.width / Math.max(size.height, 1);
+  const finalDistance = getFramingDistance(aspect, size.width <= 768);
+  const headCenter = useMemo(() => new Vector3(...Object.values(getHeadFrame().center)), []);
+  const cameraOffset = useMemo(() => new Vector3(0, CAMERA_ELEVATION_RATIO, 1).normalize(), []);
 
   useEffect(() => {
-    camera.position.copy(initialPosition);
-    cameraProgress.current = 0;
+    camera.position.copy(headCenter).addScaledVector(cameraOffset, finalDistance * 1.3);
     const controls = new OrbitControls(camera, gl.domElement);
-    controls.target.set(...SUNFLOWER_CAMERA.target);
+    controls.target.copy(headCenter);
     controls.enableRotate = false;
     controls.enablePan = false;
     controls.enableZoom = true;
     controls.enableDamping = true;
-    controls.minDistance = 4.5;
-    controls.maxDistance = finalPosition.distanceTo(controls.target);
+    controls.minDistance = 2.5;
+    controls.maxDistance = finalDistance * 1.5;
     controls.zoomSpeed = 0.7;
     controls.update();
     controlsRef.current = controls;
@@ -377,13 +394,37 @@ function FlowerCamera() {
       controls.dispose();
       controlsRef.current = null;
     };
-  }, [camera, finalPosition, gl, initialPosition]);
+  }, [camera, cameraOffset, finalDistance, gl, headCenter]);
 
   useFrame((_, delta) => {
     if (!controlsRef.current) return;
-    cameraProgress.current = Math.min(1, cameraProgress.current + delta / 2);
-    const eased = cameraProgress.current * cameraProgress.current * (3 - 2 * cameraProgress.current);
-    camera.position.lerpVectors(initialPosition, finalPosition, eased);
+    const controls = controlsRef.current;
+    const elapsed = sunflowerProgress.current * ASSEMBLY_SECONDS;
+    const currentHeadCenter = rotateAroundWorldY(headCenter, flowerRotationRadians);
+    let target = currentHeadCenter;
+    let distance = finalDistance;
+
+    if (elapsed <= CAMERA_BUILD_SECONDS) {
+      const progress = smoothCameraProgress(elapsed / CAMERA_BUILD_SECONDS);
+      distance = finalDistance * (1.3 - 0.3 * progress);
+    } else if (elapsed <= STEM_GROWTH_END_SECONDS) {
+      const growthProgress = clampCameraProgress(
+        (elapsed - STEM_GROWTH_START_SECONDS) / (STEM_GROWTH_END_SECONDS - STEM_GROWTH_START_SECONDS),
+      );
+      target = rotateAroundWorldY(new Vector3(...Object.values(stemPoint(growthProgress))), flowerRotationRadians);
+      const growthHeight = Math.max(stemPoint(growthProgress).y, getStemLength() * 0.06);
+      distance = growthHeight / (2 * Math.tan((camera.fov * Math.PI) / 360) * 0.7);
+    } else if (elapsed < FINAL_FRAMING_END_SECONDS) {
+      const transition = smoothCameraProgress(
+        (elapsed - FINAL_FRAMING_START_SECONDS) / (FINAL_FRAMING_END_SECONDS - FINAL_FRAMING_START_SECONDS),
+      );
+      const fullStemDistance = stemPoint(1).y
+        / (2 * Math.tan((camera.fov * Math.PI) / 360) * 0.7);
+      distance = fullStemDistance + (finalDistance - fullStemDistance) * transition;
+    }
+
+    controls.target.copy(target);
+    camera.position.copy(target).addScaledVector(cameraOffset, distance);
     controlsRef.current.update();
   });
   return null;
@@ -430,9 +471,7 @@ function FlowerWords({ atlas }) {
     depthFunc: LessDepth,
     side: DoubleSide,
   }), [atlas, cameraVectors, petalUniforms, themeColors]);
-  const viewport = useThree((state) => state.viewport);
   const { camera, size } = useThree();
-  const scale = getFlowerScale(viewport.width, viewport.height);
   const group = useRef(null);
   const materialRef = useRef(null);
 
@@ -460,11 +499,12 @@ function FlowerWords({ atlas }) {
       const viewHeight = 2 * Math.tan((camera.fov * Math.PI) / 360) * 8;
       cameraVectors.viewSize.set(viewHeight * (size.width / size.height), viewHeight, 0);
     }
-    if (group.current) group.current.rotation.y += delta * FLOWER_ROTATION_SPEED;
+    flowerRotationRadians += delta * FLOWER_ROTATION_SPEED;
+    if (group.current) group.current.rotation.y = flowerRotationRadians;
   });
 
   return (
-    <group ref={group} scale={scale}>
+    <group ref={group}>
       <mesh geometry={geometry} material={material} frustumCulled={false} />
     </group>
   );
@@ -607,9 +647,34 @@ function calculateWordSize(point, phrase) {
   return { width, height: width / phraseAspect };
 }
 
-// eslint-disable-next-line react-refresh/only-export-components -- shared by camera fit checks
-export function getFlowerScale(viewportWidth, viewportHeight) {
-  return Math.min(viewportWidth / 5.6, viewportHeight / 11, 1);
+// eslint-disable-next-line react-refresh/only-export-components -- shared by camera framing checks
+export function getFramingDistance(aspect, isPhone, headWidth = getHeadDiameter(), fov = SUNFLOWER_CAMERA.fov) {
+  const fraction = isPhone ? FRAMING.headWidthFractionPhone : FRAMING.headWidthFractionLaptop;
+  return headWidth / (2 * Math.tan((fov * Math.PI) / 360) * aspect * fraction);
+}
+
+// eslint-disable-next-line react-refresh/only-export-components -- shared by camera framing checks
+export function getFramingWidthFraction(aspect, distance, headWidth = getHeadDiameter(), fov = SUNFLOWER_CAMERA.fov) {
+  return headWidth / (2 * Math.tan((fov * Math.PI) / 360) * aspect * distance);
+}
+
+function rotateAroundWorldY(point, angle) {
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  return new Vector3(
+    point.x * cosine + point.z * sine,
+    point.y,
+    -point.x * sine + point.z * cosine,
+  );
+}
+
+function smoothCameraProgress(value) {
+  const clamped = clampCameraProgress(value);
+  return clamped * clamped * (3 - 2 * clamped);
+}
+
+function clampCameraProgress(value) {
+  return Math.min(1, Math.max(0, value));
 }
 
 function setInstanceAttribute(geometry, name, values, itemSize) {

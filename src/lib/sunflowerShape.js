@@ -1,5 +1,19 @@
 const LANGUAGE_COUNT = 118;
 const GOLDEN_ANGLE = (137.5 * Math.PI) / 180;
+export const STEM_BEND = {
+  bendAzimuthDegrees: 35,
+  tipAngleFromVerticalDegrees: 32,
+  headPitchDownDegrees: 5,
+  straightFraction: 0.3,
+  neckBlendStartFraction: 0.92,
+  neckBlendFullFraction: 0.96,
+  neckBlendEndFraction: 0.995,
+  neckBlendStrength: 0.18,
+  leafAnglesDegrees: [35, 215, 35],
+  leafPitchDegrees: 35,
+  leafStemPositions: [0.2, 0.38, 0.55],
+  leafLengthHeadRadiusFraction: 0.6,
+};
 const PETAL_LAYERS = [
   { count: 13, baseAngle: 0, length: 1.45, width: 0.43, rise: 0.22 },
   { count: 8, baseAngle: Math.PI / 13, length: 1.12, width: 0.37, rise: 0.31 },
@@ -15,16 +29,21 @@ const PART_COUNTS = {
 
 const PETAL_BASE_RADIUS = 0.54;
 const HEAD_RADIUS = PETAL_BASE_RADIUS + PETAL_LAYERS[0].length;
-const STEM_LENGTH = HEAD_RADIUS * 4;
+const STEM_LENGTH = HEAD_RADIUS * 2 * 1.4;
 const STEM_RADIUS = HEAD_RADIUS * 0.03;
-const STEM_CURVE = STEM_RADIUS * 2;
 const PETAL_COUNTS = [
   ...Array(12).fill(Math.floor(11100 / 21) + 1),
   ...Array(9).fill(Math.floor(11100 / 21)),
 ];
+const STEM_CURVE_DATA = createStemCurveData();
 
+const HEAD_FRAME = createHeadFrame();
 /** Seeded hinge and motion data shared by the shader's 21 petal instances. */
-export const PETALS = createPetalData();
+export const PETALS = createPetalData().map((petal) => ({
+  ...petal,
+  hinge: transformHeadPoint(petal.hinge),
+  axis: normalize(transformHeadVector(petal.axis)),
+}));
 
 /** Return a repeatable set of surface points for a layered sunflower. */
 export function createSunflowerShape(seed = 1) {
@@ -38,10 +57,15 @@ export function createSunflowerShape(seed = 1) {
   addLeaves(points, random);
   addSepals(points, random);
 
-  return points.map((point, index) => ({
-    ...point,
-    language: index % LANGUAGE_COUNT,
-  }));
+  return points.map((point, index) => {
+    const transformed = point.part === 'stem' || point.part === 'leaf'
+      ? point
+      : transformHeadSurface(point);
+    return {
+      ...transformed,
+      language: index % LANGUAGE_COUNT,
+    };
+  });
 }
 
 function addPetals(points, random, petals) {
@@ -171,6 +195,36 @@ export function rotatePointAroundHinge(point, hinge, axis, angle) {
   };
 }
 
+export function stemPoint(t) {
+  const progress = clampUnit(t);
+  return sampleStemPosition(STEM_CURVE_DATA.samples, progress);
+}
+
+export function stemTangent(t) {
+  const progress = clampUnit(t);
+  const baseDirection = getProfileDirection(progress);
+  const blend = getNeckBlend(progress);
+  if (blend === 0) return baseDirection;
+  const position = stemPoint(progress);
+  const toHead = normalize(subtractVectors(STEM_CURVE_DATA.endpoint, position));
+  return normalize(addVectors(scaleVector(baseDirection, 1 - blend), scaleVector(toHead, blend)));
+}
+
+export function getHeadFrame() {
+  return {
+    center: { ...HEAD_FRAME.center },
+    normal: { ...HEAD_FRAME.normal },
+  };
+}
+
+export function getStemLength() {
+  return STEM_LENGTH;
+}
+
+export function getHeadDiameter() {
+  return HEAD_RADIUS * 2;
+}
+
 function addDisc(points) {
   const discRadius = HEAD_RADIUS * 0.3;
 
@@ -205,21 +259,19 @@ function addStem(points, random) {
       const u = clampUnit((alongIndex + 0.5 + randomBetween(random, -0.08, 0.08)) / alongCount);
       const v = (aroundIndex / aroundCount) * 2 - 1;
       const angle = v * Math.PI;
-      const centerX = stemCenterX(u);
-      const radialX = STEM_RADIUS * Math.cos(angle);
-      const radialZ = STEM_RADIUS * Math.sin(angle);
-      const slopeX = STEM_CURVE * 2 * Math.PI * Math.cos(2 * Math.PI * u);
+      const tangent = stemTangent(u);
+      const side = normalize(crossProduct(tangent, { x: 0, y: 0, z: 1 }));
+      const normal = normalize(crossProduct(tangent, side));
+      const center = stemPoint(u);
+      const radius = STEM_RADIUS * (1 + 2 / 3 * smoothstep(0.85, 1, u));
+      const radial = addVectors(scaleVector(side, radius * Math.cos(angle)), scaleVector(normal, radius * Math.sin(angle)));
 
       points.push({
-        position: {
-          x: centerX + radialX,
-          y: -0.18 - u * STEM_LENGTH,
-          z: radialZ,
-        },
-        direction: normalize({ x: slopeX, y: -STEM_LENGTH, z: 0 }),
-        normal: normalize({ x: Math.cos(angle), y: 0, z: Math.sin(angle) }),
-        closedDirection: normalize({ x: slopeX, y: -STEM_LENGTH, z: 0 }),
-        closedNormal: normalize({ x: Math.cos(angle), y: 0, z: Math.sin(angle) }),
+        position: addVectors(center, radial),
+        direction: tangent,
+        normal: normalize(addVectors(scaleVector(side, Math.cos(angle)), scaleVector(normal, Math.sin(angle)))),
+        closedDirection: tangent,
+        closedNormal: normalize(addVectors(scaleVector(side, Math.cos(angle)), scaleVector(normal, Math.sin(angle)))),
         part: 'stem',
         startTime: getArrivalStartTime('stem', u),
         u,
@@ -232,30 +284,48 @@ function addStem(points, random) {
 
 function addLeaves(points, random) {
   const leaves = [
-    { angle: 0.36, stemU: 0.24, length: 1.72, width: 0.47, lift: 0.15 },
-    { angle: Math.PI - 0.4, stemU: 0.52, length: 1.95, width: 0.52, lift: 0.18 },
-    { angle: 0.48, stemU: 0.76, length: 1.58, width: 0.44, lift: 0.12 },
+    { stemT: STEM_BEND.leafStemPositions[0], length: HEAD_RADIUS * STEM_BEND.leafLengthHeadRadiusFraction, width: 0.36 },
+    { stemT: STEM_BEND.leafStemPositions[1], length: HEAD_RADIUS * STEM_BEND.leafLengthHeadRadiusFraction, width: 0.38 },
+    { stemT: STEM_BEND.leafStemPositions[2], length: HEAD_RADIUS * STEM_BEND.leafLengthHeadRadiusFraction, width: 0.34 },
   ];
   const pointCount = PART_COUNTS.leaf / leaves.length;
 
-  leaves.forEach((leaf) => {
+  leaves.forEach((leaf, index) => {
+    const azimuth = radians(STEM_BEND.leafAnglesDegrees[index]);
+    const outward = { x: Math.cos(azimuth), y: 0, z: Math.sin(azimuth) };
+    const direction = normalize(addVectors(
+      scaleVector(outward, Math.cos(radians(STEM_BEND.leafPitchDegrees))),
+      { x: 0, y: Math.sin(radians(STEM_BEND.leafPitchDegrees)), z: 0 },
+    ));
+    const side = normalize(crossProduct({ x: 0, y: 1, z: 0 }, direction));
+    const normal = normalize(crossProduct(direction, side));
+    const base = stemPoint(leaf.stemT);
+    const transform = (vector, isPoint = false) => {
+      const mapped = addVectors(
+        addVectors(scaleVector(direction, vector.x), scaleVector(side, vector.y)),
+        scaleVector(normal, vector.z),
+      );
+      return isPoint ? addVectors(base, mapped) : mapped;
+    };
     addLeafSurface({
       points,
       pointCount,
       random,
-      angle: leaf.angle,
-      base: { x: stemCenterX(leaf.stemU), y: -0.18 - leaf.stemU * STEM_LENGTH, z: 0 },
+      angle: 0,
+      base: { x: 0, y: 0, z: 0 },
       baseRadius: 0,
       length: leaf.length,
       width: leaf.width,
-      rise: leaf.lift,
+      rise: 0,
       curl: 0.08,
       twist: (random() * 2 - 1) * 0.06,
       cup: 0.035,
       bowl: 0,
       part: 'leaf',
       petalNumber: -1,
+      leafNumber: index,
       jitter: 0.003,
+      transform,
     });
   });
 }
@@ -306,7 +376,9 @@ function addLeafSurface({
   bowl,
   part,
   petalNumber,
+  leafNumber = -1,
   jitter,
+  transform = null,
 }) {
   const rowCount = Math.ceil(Math.sqrt(pointCount));
   const sideCount = Math.ceil(pointCount / rowCount);
@@ -345,25 +417,28 @@ function addLeafSurface({
         z,
       };
     const direction = normalize({ x: tangentX, y: tangentY, z: rise * Math.PI * 0.72 * Math.cos(u * Math.PI * 0.72) });
-    const closedPose = { direction, normal };
+    const mappedPosition = transform ? transform(position, true) : position;
+    const mappedDirection = transform ? normalize(transform(direction)) : direction;
+    const mappedNormal = transform ? normalize(transform(normal)) : normal;
 
     points.push({
-      position,
-      direction,
-      normal,
-      closedDirection: closedPose.direction,
-      closedNormal: closedPose.normal ?? normal,
+      position: mappedPosition,
+      direction: mappedDirection,
+      normal: mappedNormal,
+      closedDirection: mappedDirection,
+      closedNormal: mappedNormal,
       part,
       startTime: getArrivalStartTime(part, u),
       u,
       v,
       petalNumber,
+      leafNumber,
     });
   }
 }
 
 function getArrivalStartTime(part, u) {
-  if (part === 'stem') return 2 + (1 - u) * 3;
+  if (part === 'stem') return 2 + u * 3;
   if (part === 'leaf') return 3.5 + u * 1.0;
   if (part === 'disc') return 4.25 + u * 0.35;
   if (part === 'petal') return 4.5 + u * 1.1;
@@ -385,13 +460,132 @@ function pointedWidth(u) {
   return raw / maximum;
 }
 
-function stemCenterX(u) {
-  return STEM_CURVE * Math.sin(2 * Math.PI * u);
-}
-
 function smoothstep(start, end, value) {
   const progress = clampUnit((value - start) / (end - start));
   return progress * progress * (3 - 2 * progress);
+}
+
+function createHeadFrame() {
+  const azimuth = radians(STEM_BEND.bendAzimuthDegrees);
+  const pitch = radians(STEM_BEND.headPitchDownDegrees);
+  const normal = {
+    x: Math.cos(azimuth) * Math.cos(pitch),
+    y: -Math.sin(pitch),
+    z: Math.sin(azimuth) * Math.cos(pitch),
+  };
+  const xAxis = { x: Math.sin(azimuth), y: 0, z: -Math.cos(azimuth) };
+  const yAxis = normalize(crossProduct(normal, xAxis));
+
+  return {
+    center: stemPoint(1),
+    normal,
+    xAxis,
+    yAxis,
+    zAxis: scaleVector(yAxis, -1),
+  };
+}
+
+function transformHeadPoint(point) {
+  return addVectors(HEAD_FRAME.center, transformHeadVector(point));
+}
+
+function transformHeadVector(vector) {
+  // Convert the original XY surface into a head-local frame with its normal on +Y.
+  const headLocal = { x: vector.x, y: vector.z, z: -vector.y };
+  return addVectors(
+    addVectors(scaleVector(HEAD_FRAME.xAxis, headLocal.x), scaleVector(HEAD_FRAME.normal, headLocal.y)),
+    scaleVector(HEAD_FRAME.zAxis, headLocal.z),
+  );
+}
+
+function transformHeadSurface(point) {
+  return {
+    ...point,
+    position: transformHeadPoint(point.position),
+    direction: normalize(transformHeadVector(point.direction)),
+    normal: normalize(transformHeadVector(point.normal)),
+    closedDirection: normalize(transformHeadVector(point.closedDirection)),
+    closedNormal: normalize(transformHeadVector(point.closedNormal)),
+  };
+}
+
+function createStemCurveData() {
+  const forward = {
+    x: Math.cos(radians(STEM_BEND.bendAzimuthDegrees)),
+    y: 0,
+    z: Math.sin(radians(STEM_BEND.bendAzimuthDegrees)),
+  };
+  const sampleCount = 2048;
+  const integrate = (target) => {
+    const samples = [{ t: 0, position: { x: 0, y: 0, z: 0 } }];
+    let previousDirection = getProfileDirection(0);
+    for (let index = 1; index <= sampleCount; index += 1) {
+      const t = index / sampleCount;
+      const previousPosition = samples[index - 1].position;
+      const baseDirection = getProfileDirection(t);
+      const blend = target ? getNeckBlend(t) : 0;
+      const towardTarget = blend > 0 ? normalize(subtractVectors(target, previousPosition)) : baseDirection;
+      const direction = normalize(addVectors(
+        scaleVector(baseDirection, 1 - blend),
+        scaleVector(towardTarget, blend),
+      ));
+      const step = STEM_LENGTH / sampleCount;
+      const position = addVectors(previousPosition, scaleVector(addVectors(previousDirection, direction), step * 0.5));
+      samples.push({ t, position });
+      previousDirection = direction;
+    }
+    return samples;
+  };
+  let endpoint = integrate(null).at(-1).position;
+  for (let iteration = 0; iteration < 5; iteration += 1) endpoint = integrate(endpoint).at(-1).position;
+  const samples = integrate(endpoint);
+  endpoint = samples.at(-1).position;
+
+  return {
+    forward,
+    endpoint,
+    samples,
+  };
+}
+
+function sampleStemPosition(samples, t) {
+  const scaled = t * (samples.length - 1);
+  const index = Math.min(samples.length - 2, Math.floor(scaled));
+  const blend = scaled - index;
+  return addVectors(
+    samples[index].position,
+    scaleVector(subtractVectors(samples[index + 1].position, samples[index].position), blend),
+  );
+}
+
+function getProfileDirection(t) {
+  const normalized = clampUnit((t - STEM_BEND.straightFraction) / (1 - STEM_BEND.straightFraction));
+  const easing = normalized * normalized * (3 - 2 * normalized);
+  const angle = radians(STEM_BEND.tipAngleFromVerticalDegrees) * easing;
+  const azimuth = radians(STEM_BEND.bendAzimuthDegrees);
+  return {
+    x: Math.sin(angle) * Math.cos(azimuth),
+    y: Math.cos(angle),
+    z: Math.sin(angle) * Math.sin(azimuth),
+  };
+}
+
+function getNeckBlend(t) {
+  const start = smoothstep(STEM_BEND.neckBlendStartFraction, STEM_BEND.neckBlendFullFraction, t);
+  const end = 1 - smoothstep(STEM_BEND.neckBlendEndFraction, 1, t);
+  return STEM_BEND.neckBlendStrength * start * end;
+}
+
+function addVectors(first, second) {
+  return { x: first.x + second.x, y: first.y + second.y, z: first.z + second.z };
+}
+
+function subtractVectors(first, second) {
+  return { x: first.x - second.x, y: first.y - second.y, z: first.z - second.z };
+}
+
+function scaleVector(vector, scalar) {
+  return { x: vector.x * scalar, y: vector.y * scalar, z: vector.z * scalar };
 }
 
 function clampUnit(value) {
