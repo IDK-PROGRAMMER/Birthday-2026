@@ -8,11 +8,12 @@ test('returns 22,000 surface points across all four flower parts', () => {
   const counts = countBy(points, 'part');
 
   expect(points).toHaveLength(22000);
-  expect(counts).toEqual({ petal: 12100, disc: 3300, stem: 2640, leaf: 3960 });
-  expect(points.every(({ position, direction, u, v, petalNumber, language }) => (
+  expect(counts).toEqual({ petal: 11100, disc: 3300, stem: 2640, leaf: 3960, sepal: 1000 });
+  expect(points.every(({ position, direction, normal, u, v, petalNumber, language }) => (
     position && direction && Number.isFinite(u) && Number.isFinite(v)
     && Object.values(position).every(Number.isFinite)
     && Object.values(direction).every(Number.isFinite)
+    && Object.values(normal).every(Number.isFinite)
     && Number.isInteger(petalNumber) && Number.isInteger(language)
   ))).toBe(true);
 });

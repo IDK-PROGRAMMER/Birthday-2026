@@ -29,7 +29,8 @@ test('uploads 22,000 instances with fresh instance attributes', () => {
   expect(geometry.instanceCount).toBe(22000);
   for (const attributeName of [
     'aPosition',
-    'aAngle',
+    'aDirection',
+    'aNormal',
     'aSize',
     'aAtlasRect',
     'aColor',

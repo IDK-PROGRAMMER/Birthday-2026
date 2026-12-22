@@ -19,13 +19,16 @@ const PART_COLORS = {
   disc: '--color-brown',
   stem: '--color-leaf-green',
   leaf: '--color-leaf-green',
+  sepal: '--color-leaf-green',
 };
 const WHITE_COLOR = '--color-white';
-const PETAL_POINT_COUNTS = [577, 577, 577, 577, ...Array(17).fill(576)];
+const PETAL_POINT_COUNTS = [...Array(12).fill(529), ...Array(9).fill(528)];
+const ROTATION_SECONDS_PER_TURN = 60;
+const FLOWER_ROTATION_SPEED = (2 * Math.PI) / ROTATION_SECONDS_PER_TURN;
 // eslint-disable-next-line react-refresh/only-export-components -- shared by camera fit checks
 export const SUNFLOWER_CAMERA = {
   position: [0, 4.2, 12],
-  fov: 38,
+  fov: 40,
   near: 0.1,
   far: 40,
   target: [0, -2.8, 0],
@@ -33,7 +36,8 @@ export const SUNFLOWER_CAMERA = {
 
 const WORD_VERTEX_SHADER = `
   attribute vec3 aPosition;
-  attribute float aAngle;
+  attribute vec3 aDirection;
+  attribute vec3 aNormal;
   attribute vec2 aSize;
   attribute vec4 aAtlasRect;
   attribute vec3 aColor;
@@ -51,16 +55,13 @@ const WORD_VERTEX_SHADER = `
   varying float vPetalBrightness;
   varying float vWordBrightness;
   varying float vFleck;
+  varying vec3 vNormal;
 
   void main() {
     vec2 localPosition = position.xy * aSize;
-    float cosine = cos(aAngle);
-    float sine = sin(aAngle);
-    vec2 rotatedPosition = vec2(
-      localPosition.x * cosine - localPosition.y * sine,
-      localPosition.x * sine + localPosition.y * cosine
-    );
-    vec3 wordPosition = aPosition + vec3(rotatedPosition, 0.0);
+    vec3 tangent = normalize(aDirection - aNormal * dot(aDirection, aNormal));
+    vec3 across = normalize(cross(aNormal, tangent));
+    vec3 wordPosition = aPosition + tangent * localPosition.x + across * localPosition.y;
     vAtlasUv = aAtlasRect.xy + uv * aAtlasRect.zw;
     vColor = aColor;
     vU = aU;
@@ -69,6 +70,7 @@ const WORD_VERTEX_SHADER = `
     vPetalBrightness = aPetalBrightness;
     vWordBrightness = aWordBrightness;
     vFleck = aFleck;
+    vNormal = normalize(mat3(modelMatrix) * aNormal);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(wordPosition, 1.0);
   }
 `;
@@ -85,16 +87,22 @@ const WORD_FRAGMENT_SHADER = `
   varying float vPetalBrightness;
   varying float vWordBrightness;
   varying float vFleck;
+  varying vec3 vNormal;
 
   void main() {
     float ink = texture2D(map, vAtlasUv).a;
     if (ink < 0.02) discard;
 
+    vec3 surfaceNormal = normalize(vNormal);
+    if (!gl_FrontFacing) surfaceNormal = -surfaceNormal;
+    vec3 lightDirection = normalize(vec3(-0.45, 0.7, 0.7));
+    float lighting = 0.35 + 0.65 * max(dot(surfaceNormal, lightDirection), 0.0);
     vec3 color = vColor;
     if (vPart < 0.5) {
       vec3 base = mix(vColor, brownColor, 0.2);
       vec3 tip = mix(vColor, whiteColor, 0.16);
       color = mix(base, tip, smoothstep(0.02, 0.98, vU));
+      color *= 0.72 + 0.28 * smoothstep(0.0, 0.45, vU);
       color *= vPetalBrightness * vWordBrightness;
     } else if (vPart < 1.5) {
       vec3 darkBrown = vColor * 0.58;
@@ -109,7 +117,7 @@ const WORD_FRAGMENT_SHADER = `
       color *= vWordBrightness;
     }
 
-    gl_FragColor = vec4(color, 0.85);
+    gl_FragColor = vec4(color * lighting, 0.85);
     #include <colorspace_fragment>
   }
 `;
@@ -228,7 +236,7 @@ function FlowerWords({ atlas }) {
   }, [geometry, material]);
 
   useFrame((_, delta) => {
-    if (group.current) group.current.rotation.z += delta * 0.012;
+    if (group.current) group.current.rotation.y += delta * FLOWER_ROTATION_SPEED;
   });
 
   return (
@@ -283,7 +291,8 @@ export function createWordGeometry(points, atlasPhrases) {
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
 
   const positions = new Float32Array(points.length * 3);
-  const angles = new Float32Array(points.length);
+  const directions = new Float32Array(points.length * 3);
+  const normals = new Float32Array(points.length * 3);
   const sizes = new Float32Array(points.length * 2);
   const rectangles = new Float32Array(points.length * 4);
   const colors = new Float32Array(points.length * 3);
@@ -299,7 +308,8 @@ export function createWordGeometry(points, atlasPhrases) {
     const phrase = atlasPhrases[point.language];
     const wordSize = calculateWordSize(point, phrase);
     positions.set([point.position.x, point.position.y, point.position.z], index * 3);
-    angles[index] = Math.atan2(point.direction.y, point.direction.x);
+    directions.set([point.direction.x, point.direction.y, point.direction.z], index * 3);
+    normals.set([point.normal.x, point.normal.y, point.normal.z], index * 3);
     sizes.set([wordSize.width, wordSize.height], index * 2);
     rectangles.set([
       phrase.u,
@@ -317,7 +327,8 @@ export function createWordGeometry(points, atlasPhrases) {
   });
 
   setInstanceAttribute(geometry, 'aPosition', positions, 3);
-  setInstanceAttribute(geometry, 'aAngle', angles, 1);
+  setInstanceAttribute(geometry, 'aDirection', directions, 3);
+  setInstanceAttribute(geometry, 'aNormal', normals, 3);
   setInstanceAttribute(geometry, 'aSize', sizes, 2);
   setInstanceAttribute(geometry, 'aAtlasRect', rectangles, 4);
   setInstanceAttribute(geometry, 'aColor', colors, 3);
@@ -389,7 +400,7 @@ function pointedWidth(u) {
 }
 
 function partNumber(part) {
-  return { petal: 0, disc: 1, stem: 2, leaf: 3 }[part];
+  return { petal: 0, disc: 1, stem: 2, leaf: 3, sepal: 4 }[part];
 }
 
 function stableVariation(value) {

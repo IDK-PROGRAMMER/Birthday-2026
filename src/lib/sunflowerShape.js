@@ -6,10 +6,11 @@ const PETAL_LAYERS = [
 ];
 
 const PART_COUNTS = {
-  petal: 12100,
+  petal: 11100,
   disc: 3300,
   stem: 2640,
   leaf: 3960,
+  sepal: 1000,
 };
 
 const PETAL_BASE_RADIUS = 0.54;
@@ -18,8 +19,8 @@ const STEM_LENGTH = HEAD_RADIUS * 4;
 const STEM_RADIUS = HEAD_RADIUS * 0.03;
 const STEM_CURVE = STEM_RADIUS * 2;
 const PETAL_COUNTS = [
-  ...Array(4).fill(Math.floor(12100 / 21) + 1),
-  ...Array(17).fill(Math.floor(12100 / 21)),
+  ...Array(12).fill(Math.floor(11100 / 21) + 1),
+  ...Array(9).fill(Math.floor(11100 / 21)),
 ];
 
 /** Return a repeatable set of surface points for a layered sunflower. */
@@ -31,6 +32,7 @@ export function createSunflowerShape(seed = 1) {
   addDisc(points);
   addStem(points, random);
   addLeaves(points, random);
+  addSepals(points, random);
 
   return points.map((point, index) => ({
     ...point,
@@ -63,6 +65,8 @@ function addPetals(points, random) {
         rise: layer.rise,
         curl: 0.11 * variation,
         twist,
+        cup: 0.12,
+        bowl: 0.14,
         part: 'petal',
         petalNumber,
         jitter: 0.002,
@@ -81,11 +85,13 @@ function addDisc(points) {
     const progress = (index + 0.5) / PART_COUNTS.disc;
     const radius = discRadius * progress ** 1.35;
     const angle = index * GOLDEN_ANGLE;
-    const dome = 0.075 * Math.sqrt(Math.max(0, 1 - (radius / discRadius) ** 2));
+    const bowl = -0.12 * Math.sqrt(Math.max(0, 1 - (radius / discRadius) ** 2));
+    const edgeSlope = (0.12 * radius) / (discRadius ** 2 * Math.sqrt(Math.max(0.0004, 1 - (radius / discRadius) ** 2)));
 
     points.push({
-      position: { x: radius * Math.cos(angle), y: radius * Math.sin(angle), z: dome },
+      position: { x: radius * Math.cos(angle), y: radius * Math.sin(angle), z: bowl },
       direction: normalize({ x: -Math.sin(angle), y: Math.cos(angle), z: 0 }),
+      normal: normalize({ x: -edgeSlope * Math.cos(angle), y: -edgeSlope * Math.sin(angle), z: 1 }),
       part: 'disc',
       u: radius / discRadius,
       v: ((angle / (Math.PI * 2)) % 1) * 2 - 1,
@@ -115,6 +121,7 @@ function addStem(points, random) {
           z: radialZ,
         },
         direction: normalize({ x: slopeX, y: -STEM_LENGTH, z: 0 }),
+        normal: normalize({ x: Math.cos(angle), y: 0, z: Math.sin(angle) }),
         part: 'stem',
         u,
         v,
@@ -145,7 +152,39 @@ function addLeaves(points, random) {
       rise: leaf.lift,
       curl: 0.08,
       twist: (random() * 2 - 1) * 0.06,
+      cup: 0.035,
+      bowl: 0,
       part: 'leaf',
+      petalNumber: -1,
+      jitter: 0.003,
+    });
+  });
+}
+
+function addSepals(points, random) {
+  const sepalCount = 13;
+  const pointsPerSepal = [
+    ...Array(12).fill(77),
+    76,
+  ];
+
+  pointsPerSepal.forEach((pointCount, index) => {
+    const angle = (index / sepalCount) * Math.PI * 2;
+    addLeafSurface({
+      points,
+      pointCount,
+      random,
+      angle,
+      base: { x: 0, y: 0, z: -0.17 },
+      baseRadius: 0.32,
+      length: 0.78 + random() * 0.08,
+      width: 0.18,
+      rise: -0.025,
+      curl: 0.03,
+      twist: (random() * 2 - 1) * 0.04,
+      cup: 0.025,
+      bowl: 0,
+      part: 'sepal',
       petalNumber: -1,
       jitter: 0.003,
     });
@@ -164,6 +203,8 @@ function addLeafSurface({
   rise,
   curl,
   twist,
+  cup,
+  bowl,
   part,
   petalNumber,
   jitter,
@@ -182,9 +223,22 @@ function addLeafSurface({
     const petalLength = length * u - curl * smoothstep(0.78, 1, u);
     const across = v * width * widthAtU;
     const twistedAcross = across * Math.cos(twist * u);
-    const z = base.z + rise * Math.sin(u * Math.PI * 0.72) + across * Math.sin(twist * u);
+    const radialDistance = baseRadius + petalLength;
+    const bowlDepth = bowl * (radialDistance / HEAD_RADIUS) ** 2;
+    const z = base.z + rise * Math.sin(u * Math.PI * 0.72)
+      + across * Math.sin(twist * u) + cup * v ** 2 * Math.sin(Math.PI * u) + bowlDepth;
     const tangentX = Math.cos(angle) * length - Math.sin(angle) * widthAtU * width * 0.12;
     const tangentY = Math.sin(angle) * length + Math.cos(angle) * widthAtU * width * 0.12;
+    const acrossDistance = width * widthAtU;
+    const dzDu = rise * Math.PI * 0.72 * Math.cos(u * Math.PI * 0.72)
+      + cup * v ** 2 * Math.PI * Math.cos(Math.PI * u)
+      + (2 * bowl * radialDistance * length) / HEAD_RADIUS ** 2;
+    const dzDv = width * widthAtU * Math.sin(twist * u)
+      + 2 * cup * v * Math.sin(Math.PI * u);
+    const normal = surfaceNormal(
+      { x: length * Math.cos(angle), y: length * Math.sin(angle), z: dzDu },
+      { x: acrossDistance * -Math.sin(angle), y: acrossDistance * Math.cos(angle), z: dzDv },
+    );
 
     points.push({
       position: {
@@ -193,12 +247,21 @@ function addLeafSurface({
         z,
       },
       direction: normalize({ x: tangentX, y: tangentY, z: rise * Math.PI * 0.72 * Math.cos(u * Math.PI * 0.72) }),
+      normal,
       part,
       u,
       v,
       petalNumber,
     });
   }
+}
+
+function surfaceNormal(along, across) {
+  return normalize({
+    x: along.y * across.z - along.z * across.y,
+    y: along.z * across.x - along.x * across.z,
+    z: along.x * across.y - along.y * across.x,
+  });
 }
 
 function pointedWidth(u) {
