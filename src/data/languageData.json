@@ -1,0 +1,488 @@
+[
+  {
+    "lang": "English",
+    "text": "Happy birthday!"
+  },
+  {
+    "lang": "Mandarin Chinese",
+    "text": "生日快乐！"
+  },
+  {
+    "lang": "Hindi",
+    "text": "जन्मदिन मुबारक हो!"
+  },
+  {
+    "lang": "Spanish",
+    "text": "¡Feliz cumpleaños!"
+  },
+  {
+    "lang": "French",
+    "text": "Joyeux anniversaire !"
+  },
+  {
+    "lang": "Modern Standard Arabic",
+    "text": "عيد ميلاد سعيد!"
+  },
+  {
+    "lang": "Bengali",
+    "text": "শুভ জন্মদিন!"
+  },
+  {
+    "lang": "Portuguese",
+    "text": "Feliz aniversário!"
+  },
+  {
+    "lang": "Russian",
+    "text": "С днём рождения!"
+  },
+  {
+    "lang": "Urdu",
+    "text": "سالگرہ مبارک!"
+  },
+  {
+    "lang": "Indonesian",
+    "text": "Selamat ulang tahun!"
+  },
+  {
+    "lang": "German",
+    "text": "Alles Gute zum Geburtstag!"
+  },
+  {
+    "lang": "Japanese",
+    "text": "お誕生日おめでとうございます！"
+  },
+  {
+    "lang": "Punjabi",
+    "text": "ਜਨਮਦਿਨ ਮੁਬਾਰਕ!"
+  },
+  {
+    "lang": "Marathi",
+    "text": "वाढदिवसाच्या हार्दिक शुभेच्छा!"
+  },
+  {
+    "lang": "Telugu",
+    "text": "పుట్టినరోజు శుభాకాంక్షలు!"
+  },
+  {
+    "lang": "Turkish",
+    "text": "Doğum günün kutlu olsun!"
+  },
+  {
+    "lang": "Tamil",
+    "text": "பிறந்தநாள் வாழ்த்துகள்!"
+  },
+  {
+    "lang": "Vietnamese",
+    "text": "Chúc mừng sinh nhật!"
+  },
+  {
+    "lang": "Korean",
+    "text": "생일 축하합니다!"
+  },
+  {
+    "lang": "Persian",
+    "text": "تولدت مبارک!"
+  },
+  {
+    "lang": "Swahili",
+    "text": "Heri ya siku ya kuzaliwa!"
+  },
+  {
+    "lang": "Javanese",
+    "text": "Sugeng ambal warsa!"
+  },
+  {
+    "lang": "Italian",
+    "text": "Buon compleanno!"
+  },
+  {
+    "lang": "Gujarati",
+    "text": "જન્મદિવસની શુભેચ્છાઓ!"
+  },
+  {
+    "lang": "Thai",
+    "text": "สุขสันต์วันเกิด!"
+  },
+  {
+    "lang": "Kannada",
+    "text": "ಹುಟ್ಟುಹಬ್ಬದ ಶುಭಾಶಯಗಳು!"
+  },
+  {
+    "lang": "Burmese",
+    "text": "မွေးနေ့မှာ ပျော်ရွှင်ပါစေ!"
+  },
+  {
+    "lang": "Malayalam",
+    "text": "ജന്മദിനാശംസകൾ!"
+  },
+  {
+    "lang": "Polish",
+    "text": "Wszystkiego najlepszego z okazji urodzin!"
+  },
+  {
+    "lang": "Ukrainian",
+    "text": "З днем народження!"
+  },
+  {
+    "lang": "Dutch",
+    "text": "Gefeliciteerd met je verjaardag!"
+  },
+  {
+    "lang": "Yoruba",
+    "text": "Ẹ kú ọjọ́ ìbí!"
+  },
+  {
+    "lang": "Hausa",
+    "text": "Barka da ranar haihuwa!"
+  },
+  {
+    "lang": "Amharic",
+    "text": "መልካም ልደት!"
+  },
+  {
+    "lang": "Odia",
+    "text": "ଜନ୍ମଦିନର ଶୁଭେଚ୍ଛା!"
+  },
+  {
+    "lang": "Uzbek",
+    "text": "Tug‘ilgan kuningiz bilan!"
+  },
+  {
+    "lang": "Sindhi",
+    "text": "جنم ڏينهن مبارڪ!"
+  },
+  {
+    "lang": "Romanian",
+    "text": "La mulți ani!"
+  },
+  {
+    "lang": "Bhojpuri",
+    "text": "जन्मदिन के बहुत-बहुत बधाई!",
+    "check": true
+  },
+  {
+    "lang": "Tagalog",
+    "text": "Maligayang kaarawan!"
+  },
+  {
+    "lang": "Cantonese",
+    "text": "生日快樂！"
+  },
+  {
+    "lang": "Malay",
+    "text": "Selamat hari jadi!"
+  },
+  {
+    "lang": "Nepali",
+    "text": "जन्मदिनको शुभकामना!"
+  },
+  {
+    "lang": "Serbian",
+    "text": "Срећан рођендан!"
+  },
+  {
+    "lang": "Croatian",
+    "text": "Sretan rođendan!"
+  },
+  {
+    "lang": "Hungarian",
+    "text": "Boldog születésnapot!"
+  },
+  {
+    "lang": "Greek",
+    "text": "Χρόνια πολλά!"
+  },
+  {
+    "lang": "Czech",
+    "text": "Všechno nejlepší k narozeninám!"
+  },
+  {
+    "lang": "Swedish",
+    "text": "Grattis på födelsedagen!"
+  },
+  {
+    "lang": "Danish",
+    "text": "Tillykke med fødselsdagen!"
+  },
+  {
+    "lang": "Norwegian",
+    "text": "Gratulerer med dagen!"
+  },
+  {
+    "lang": "Finnish",
+    "text": "Hyvää syntymäpäivää!"
+  },
+  {
+    "lang": "Hebrew",
+    "text": "יום הולדת שמח!"
+  },
+  {
+    "lang": "Azerbaijani",
+    "text": "Ad günün mübarək!"
+  },
+  {
+    "lang": "Kazakh",
+    "text": "Туған күніңізбен!"
+  },
+  {
+    "lang": "Kurdish (Kurmanji)",
+    "text": "Rojbûna te pîroz be!",
+    "check": true
+  },
+  {
+    "lang": "Pashto",
+    "text": "د زوکړې ورځ دې مبارک شه!"
+  },
+  {
+    "lang": "Sinhala",
+    "text": "සුභ උපන්දිනයක් වේවා!"
+  },
+  {
+    "lang": "Khmer",
+    "text": "រីករាយថ្ងៃកំណើត!"
+  },
+  {
+    "lang": "Lao",
+    "text": "ສຸກສັນວັນເກີດ!"
+  },
+  {
+    "lang": "Mongolian",
+    "text": "Төрсөн өдрийн мэнд хүргэе!"
+  },
+  {
+    "lang": "Albanian",
+    "text": "Gëzuar ditëlindjen!"
+  },
+  {
+    "lang": "Bulgarian",
+    "text": "Честит рожден ден!"
+  },
+  {
+    "lang": "Slovak",
+    "text": "Všetko najlepšie k narodeninám!"
+  },
+  {
+    "lang": "Slovenian",
+    "text": "Vse najboljše za rojstni dan!"
+  },
+  {
+    "lang": "Lithuanian",
+    "text": "Su gimtadieniu!"
+  },
+  {
+    "lang": "Latvian",
+    "text": "Daudz laimes dzimšanas dienā!"
+  },
+  {
+    "lang": "Estonian",
+    "text": "Palju õnne sünnipäevaks!"
+  },
+  {
+    "lang": "Irish",
+    "text": "Lá breithe sona duit!"
+  },
+  {
+    "lang": "Welsh",
+    "text": "Pen-blwydd hapus!"
+  },
+  {
+    "lang": "Scottish Gaelic",
+    "text": "Co-là breith sona dhut!"
+  },
+  {
+    "lang": "Basque",
+    "text": "Zorionak zure urtebetetzean!"
+  },
+  {
+    "lang": "Catalan",
+    "text": "Per molts anys!"
+  },
+  {
+    "lang": "Galician",
+    "text": "Parabéns!"
+  },
+  {
+    "lang": "Macedonian",
+    "text": "Среќен роденден!"
+  },
+  {
+    "lang": "Bosnian",
+    "text": "Sretan rođendan!"
+  },
+  {
+    "lang": "Montenegrin",
+    "text": "Srećan rođendan!"
+  },
+  {
+    "lang": "Armenian",
+    "text": "Ծնունդդ շնորհավոր!"
+  },
+  {
+    "lang": "Georgian",
+    "text": "გილოცავ დაბადების დღეს!"
+  },
+  {
+    "lang": "Tajik",
+    "text": "Зодрӯз муборак!"
+  },
+  {
+    "lang": "Kyrgyz",
+    "text": "Туулган күнүңүз менен!"
+  },
+  {
+    "lang": "Turkmen",
+    "text": "Doglan günüň gutly bolsun!"
+  },
+  {
+    "lang": "Tatar",
+    "text": "Туган көнең белән!"
+  },
+  {
+    "lang": "Uyghur",
+    "text": "تۇغۇلغان كۈنىڭىزگە مۇبارەك!"
+  },
+  {
+    "lang": "Dari",
+    "text": "تولدت مبارک!"
+  },
+  {
+    "lang": "Somali",
+    "text": "Dhalasho wacan!"
+  },
+  {
+    "lang": "Oromo",
+    "text": "Baga guyyaa dhalootaa geesse!",
+    "check": true
+  },
+  {
+    "lang": "Igbo",
+    "text": "Ezi ụbọchị ọmụmụ!"
+  },
+  {
+    "lang": "Zulu",
+    "text": "Usuku oluhle lokuzalwa!"
+  },
+  {
+    "lang": "Xhosa",
+    "text": "Usuku lokuzalwa olumnandi!"
+  },
+  {
+    "lang": "Afrikaans",
+    "text": "Gelukkige verjaarsdag!"
+  },
+  {
+    "lang": "Malagasy",
+    "text": "Tratry ny tsingerintaona nahaterahana!"
+  },
+  {
+    "lang": "Kinyarwanda",
+    "text": "Isabukuru nziza!"
+  },
+  {
+    "lang": "Kirundi",
+    "text": "Isabukuru nziza!"
+  },
+  {
+    "lang": "Luganda",
+    "text": "Nkwagaliza olunaku lw’amazaalibwa olulungi!",
+    "check": true
+  },
+  {
+    "lang": "Shona",
+    "text": "Bhavhadhe rinofadza!",
+    "check": true
+  },
+  {
+    "lang": "Sesotho",
+    "text": "Letsatsi le monate la tsoalo!"
+  },
+  {
+    "lang": "Setswana",
+    "text": "Letsatsi la matsalo le le monate!",
+    "check": true
+  },
+  {
+    "lang": "Chichewa",
+    "text": "Tsiku labwino lobadwa!"
+  },
+  {
+    "lang": "Haitian Creole",
+    "text": "Bòn fèt!"
+  },
+  {
+    "lang": "Jamaican Patois",
+    "text": "Happy birthday!",
+    "check": true
+  },
+  {
+    "lang": "Hawaiian",
+    "text": "Hauʻoli lā hānau!"
+  },
+  {
+    "lang": "Māori",
+    "text": "Ngā mihi o te rā whānau!"
+  },
+  {
+    "lang": "Samoan",
+    "text": "Manuia lou aso fanau!"
+  },
+  {
+    "lang": "Tongan",
+    "text": "Fiefia he ʻaho fāʻeleʻi!",
+    "check": true
+  },
+  {
+    "lang": "Fijian",
+    "text": "Marau na siga ni sucu!",
+    "check": true
+  },
+  {
+    "lang": "Tok Pisin",
+    "text": "Hepi betde!",
+    "check": true
+  },
+  {
+    "lang": "Luxembourgish",
+    "text": "Alles Guddes fir däi Gebuertsdag!"
+  },
+  {
+    "lang": "Icelandic",
+    "text": "Til hamingju með afmælið!"
+  },
+  {
+    "lang": "Maltese",
+    "text": "Awguri f’għeluq sninek!"
+  },
+  {
+    "lang": "Esperanto",
+    "text": "Feliĉan naskiĝtagon!"
+  },
+  {
+    "lang": "Latin",
+    "text": "Felix dies natalis!"
+  },
+  {
+    "lang": "Quechua",
+    "text": "Kusisqa punchawniykipi!",
+    "check": true
+  },
+  {
+    "lang": "Aymara",
+    "text": "Aski yurïwi uru!",
+    "check": true
+  },
+  {
+    "lang": "Guarani",
+    "text": "Vy'apavẽ nde arambotýre!"
+  },
+  {
+    "lang": "Nahuatl",
+    "text": "Cualli ilhuitl motlacatilizilhuitl!",
+    "check": true
+  },
+  {
+    "lang": "Greenlandic (Kalaallisut)",
+    "text": "Inuulluarit inuuissiutigalugu!",
+    "check": true
+  }
+]

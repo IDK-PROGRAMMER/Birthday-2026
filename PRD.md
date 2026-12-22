@@ -95,7 +95,7 @@ Scrolling below the flower reveals the greeting and a single password box.
 
 - Greeting, exactly as written: **happy birthday hasiniiii!!!!**
 - Input placeholder: **Type the password**
-- The password is `HaSiNi` and is case-sensitive, so `hasini` is rejected.
+- The password is `LETTER_PASSWORD` from `.env.local` and is case-sensitive.
 - Pressing Enter or a small arrow button submits it.
 - A correct password fades the screen and opens the side page.
 - A wrong password gently shakes the box and shows “Not quite, try again”. Attempts are unlimited.
@@ -157,7 +157,7 @@ Give the agent one step at a time, and move on only when its check passes. Small
 2. **Create** `languageData.json`. Check: exactly 118 unique languages, spot-checked by you.
 3. **Build a still sunflower** from words. Check: recognisable as a sunflower, with readable words up close.
 4. **Add the animation and camera path.** Check: it matches the timeline and stays smooth on your phone.
-5. **Add the greeting and password.** Check: `HaSiNi` works, `hasini` fails.
+5. **Add the greeting and password.** Check: password works, others fails.
 6. **Build the letter page** with colours and encryption. Check: all three colours show, and no letter text is readable in the built files.
 7. **Add the music,** “Tap to begin” and the mute button. Check: sound starts after one tap and keeps playing on the letter page.
 8. **Publish and test** on Android, iPhone and laptop. Check: the live link works on each.
