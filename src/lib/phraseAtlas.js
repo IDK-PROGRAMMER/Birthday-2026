@@ -1,12 +1,13 @@
-import { CanvasTexture } from 'three';
+import { CanvasTexture, LinearFilter, LinearMipmapLinearFilter } from 'three';
 import languageData from '../data/languageData.json';
 
 const ATLAS_WIDTH = 2048;
-const FONT_SIZE = 30;
+const FONT_SIZE = 48;
 const FONT_FAMILY = '"Noto Sans", "Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans CJK JP", sans-serif';
 const HORIZONTAL_PADDING = 20;
 const VERTICAL_PADDING = 16;
-const ROW_HEIGHT = 72;
+const MIN_PHRASE_WIDTH = 256;
+const ROW_HEIGHT = 112;
 const TEXT_COLOR = '#f5f5f0';
 const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufefc]/u;
 
@@ -32,12 +33,16 @@ export async function createPhraseAtlas(phrases = languageData) {
 
   layout.items.forEach(({ phrase, x, y, width, direction }) => {
     context.direction = direction;
-    context.textAlign = direction === 'rtl' ? 'right' : 'left';
-    const textX = direction === 'rtl' ? x + width : x;
+    context.textAlign = 'center';
+    const textX = x + width / 2;
     context.fillText(phrase.text, textX, y + ROW_HEIGHT / 2, width);
   });
 
   const texture = new CanvasTexture(canvas);
+  texture.generateMipmaps = true;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.anisotropy = 8;
   texture.needsUpdate = true;
 
   return {
@@ -65,21 +70,21 @@ function packPhrases(phrases, context) {
   let y = VERTICAL_PADDING;
 
   phrases.forEach((phrase) => {
-    const width = Math.ceil(context.measureText(phrase.text).width);
-    const cellWidth = width + HORIZONTAL_PADDING * 2;
-    if (x + cellWidth > ATLAS_WIDTH) {
+    const textWidth = Math.ceil(context.measureText(phrase.text).width);
+    const width = Math.max(MIN_PHRASE_WIDTH, textWidth + HORIZONTAL_PADDING * 2);
+    if (x + width + HORIZONTAL_PADDING > ATLAS_WIDTH) {
       x = HORIZONTAL_PADDING;
       y += ROW_HEIGHT + VERTICAL_PADDING;
     }
 
     items.push({
       phrase,
-      x: x + HORIZONTAL_PADDING,
+      x,
       y,
       width,
       direction: RIGHT_TO_LEFT.test(phrase.text) ? 'rtl' : 'ltr',
     });
-    x += cellWidth;
+    x += width + HORIZONTAL_PADDING;
   });
 
   return { items, height: y + ROW_HEIGHT + VERTICAL_PADDING };

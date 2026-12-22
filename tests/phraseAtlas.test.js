@@ -34,8 +34,11 @@ test('waits for fonts and packs every phrase once with atlas coordinates', async
   expect(drawCalls).toHaveLength(118);
   expect(atlas.phrases.map(({ text }) => text)).toEqual(phrases.map(({ text }) => text));
   expect(atlas.phrases[5].direction).toBe('rtl');
+  expect(atlas.phrases.every(({ width }) => width >= 256)).toBe(true);
   expect(atlas.phrases.every(({ u, v, uWidth, vHeight }) => (
     u >= 0 && v >= 0 && u + uWidth <= 1 && v + vHeight <= 1
   ))).toBe(true);
   expect(atlas.texture.image).toBe(atlas.canvas);
+  expect(atlas.texture.generateMipmaps).toBe(true);
+  expect(atlas.texture.anisotropy).toBe(8);
 });

@@ -17,8 +17,8 @@ test('uploads 22,000 instances with fresh instance attributes', () => {
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: (name) => theme[name] }));
 
   const atlasPhrases = Array.from({ length: 118 }, (_, index) => ({
-    width: 150,
-    height: 72,
+    width: 256,
+    height: 112,
     u: index / 118,
     v: 0,
     uWidth: 1 / 118,
@@ -27,11 +27,10 @@ test('uploads 22,000 instances with fresh instance attributes', () => {
   const geometry = createWordGeometry(createSunflowerShape(), atlasPhrases);
 
   expect(geometry.instanceCount).toBe(22000);
-  expect(Object.keys(geometry.attributes)).toHaveLength(10);
+  expect(Object.keys(geometry.attributes)).toHaveLength(9);
   expect(Object.keys(geometry.attributes).length).toBeLessThanOrEqual(12);
   for (const attributeName of [
     'aPosition',
-    'aStartPosition',
     'aDirection',
     'aNormal',
     'aSurface',

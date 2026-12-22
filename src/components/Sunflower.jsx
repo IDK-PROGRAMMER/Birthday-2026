@@ -10,6 +10,7 @@ import {
   InstancedBufferGeometry,
   LessDepth,
   ShaderMaterial,
+  Vector3,
 } from 'three';
 import { createPhraseAtlas } from '../lib/phraseAtlas';
 import { createSunflowerShape } from '../lib/sunflowerShape';
@@ -27,7 +28,9 @@ const PETAL_POINT_COUNTS = [...Array(12).fill(529), ...Array(9).fill(528)];
 const ROTATION_SECONDS_PER_TURN = 60;
 const FLOWER_ROTATION_SPEED = (2 * Math.PI) / ROTATION_SECONDS_PER_TURN;
 const ASSEMBLY_SECONDS = 9;
-const INSTANCED_ATTRIBUTE_SLOT_COUNT = 8;
+const INSTANCED_ATTRIBUTE_SLOT_COUNT = 7;
+const SCATTER_DURATION_MIN = 1.5;
+const SCATTER_DURATION_RANGE = 1.5;
 let didLogVertexAttributeLimit = false;
 // eslint-disable-next-line react-refresh/only-export-components -- shared by camera fit checks
 export const SUNFLOWER_CAMERA = {
@@ -40,7 +43,6 @@ export const SUNFLOWER_CAMERA = {
 
 const WORD_VERTEX_SHADER = `
   attribute vec4 aPosition;
-  attribute vec3 aStartPosition;
   attribute vec3 aDirection;
   attribute vec3 aNormal;
   attribute vec4 aSurface;
@@ -49,6 +51,11 @@ const WORD_VERTEX_SHADER = `
   attribute vec4 aShade;
   uniform float progress;
   uniform float time;
+  uniform vec3 cameraPositionWorld;
+  uniform vec3 cameraForward;
+  uniform vec3 cameraRight;
+  uniform vec3 cameraUp;
+  uniform vec2 scatterViewSize;
   varying vec2 vAtlasUv;
   varying vec3 vColor;
   varying float vU;
@@ -58,33 +65,57 @@ const WORD_VERTEX_SHADER = `
   varying float vWordBrightness;
   varying float vFleck;
   varying vec3 vNormal;
+  varying float vVisibility;
+  varying float vGlow;
+
+  float hash(float value) {
+    return fract(sin(value * 127.1 + 311.7) * 43758.5453);
+  }
 
   void main() {
-    vec2 localPosition = position.xy * aSurface.xy;
-    float gather = smoothstep(0.18, 0.55, progress);
-    float driftAmount = 1.0 - smoothstep(0.0, 0.2, progress);
-    vec3 drift = vec3(
-      sin(time * 0.8 + aPosition.w),
-      cos(time * 0.63 + aPosition.w * 1.3),
-      sin(time * 0.51 + aPosition.w * 0.7)
-    ) * 0.16 * driftAmount;
-    vec3 finalPosition = aPosition.xyz;
-    vec3 gatherPosition = finalPosition;
-    if (aColorPart.w < 0.5) {
-      gatherPosition = vec3(
-        finalPosition.x * 0.18,
-        0.18 + finalPosition.y * 0.18,
-        -0.05 + finalPosition.z * 0.25
-      );
+    float instanceId = aPosition.w;
+    float startTime = 1.0 + hash(instanceId + 13.0) * 5.0;
+    float duration = ${SCATTER_DURATION_MIN.toFixed(1)} + hash(instanceId + 29.0) * ${SCATTER_DURATION_RANGE.toFixed(1)};
+    float elapsed = progress * ${ASSEMBLY_SECONDS.toFixed(1)};
+    float flightRaw = clamp((elapsed - startTime) / duration, 0.0, 1.0);
+    float flight = flightRaw * flightRaw * (3.0 - 2.0 * flightRaw);
+    float isPrelude = step(0.5, 1.0 - step(0.5, mod(instanceId, 17.0)));
+    float isHero = step(0.5, 1.0 - step(0.5, mod(instanceId, 500.0)));
+    float isStarted = step(startTime, elapsed);
+    float visible = max(isPrelude * (1.0 - isStarted), isStarted);
+    vec3 finalLocal = aPosition.xyz;
+    vec3 finalPosition = (modelMatrix * vec4(finalLocal, 1.0)).xyz;
+    vec3 finalTangent = normalize(mat3(modelMatrix) * aDirection);
+    vec3 finalNormal = normalize(mat3(modelMatrix) * aNormal);
+    vec3 startCenter = cameraPositionWorld + cameraForward * 8.0;
+    vec3 scatterOffset = cameraRight * ((hash(instanceId + 47.0) - 0.5) * scatterViewSize.x * 3.0)
+      + cameraUp * ((hash(instanceId + 71.0) - 0.5) * scatterViewSize.y * 3.0)
+      + cameraForward * ((hash(instanceId + 97.0) - 0.5) * 2.0);
+    vec3 startPosition = startCenter + scatterOffset;
+    if (isPrelude > 0.5) {
+      startPosition = startCenter
+        + cameraRight * ((hash(instanceId + 47.0) - 0.5) * scatterViewSize.x * 1.7)
+        + cameraUp * ((hash(instanceId + 71.0) - 0.5) * scatterViewSize.y * 1.7)
+        + cameraForward * ((hash(instanceId + 97.0) - 0.5) * 0.5);
     }
-    vec3 assembled = mix(aStartPosition + drift, gatherPosition, gather);
-    if (aColorPart.w < 0.5) {
-      float bloom = smoothstep(0.55 + aShade.w, 1.0, progress);
-      assembled = mix(assembled, finalPosition, bloom);
-    }
-    vec3 tangent = normalize(aDirection - aNormal * dot(aDirection, aNormal));
-    vec3 across = normalize(cross(aNormal, tangent));
-    vec3 wordPosition = assembled + tangent * localPosition.x + across * localPosition.y;
+    float drift = 1.0 - flight;
+    startPosition += (cameraRight * sin(time * 0.45 + instanceId) + cameraUp * cos(time * 0.37 + instanceId * 0.7)) * 0.12 * drift;
+    float sideOffset = (hash(instanceId + 131.0) - 0.5) * 1.1;
+    vec3 flightPosition = mix(startPosition, finalPosition, flight)
+      + cameraRight * sin(3.14159265 * flightRaw) * sideOffset;
+    vec3 normalBlend = mix(-cameraForward, finalNormal, flight);
+    if (dot(normalBlend, normalBlend) < 0.0001) normalBlend = cameraRight;
+    vec3 faceNormal = normalize(normalBlend);
+    vec3 tangentCandidateBlend = mix(cameraRight, finalTangent, flight);
+    if (dot(tangentCandidateBlend, tangentCandidateBlend) < 0.0001) tangentCandidateBlend = cameraUp;
+    vec3 tangentCandidate = normalize(tangentCandidateBlend);
+    vec3 tangentBlend = tangentCandidate - faceNormal * dot(tangentCandidate, faceNormal);
+    if (dot(tangentBlend, tangentBlend) < 0.0001) tangentBlend = cross(faceNormal, cameraUp);
+    vec3 tangent = normalize(tangentBlend);
+    vec3 across = normalize(cross(faceNormal, tangent));
+    float normalScale = mix(1.4, 4.0 + hash(instanceId + 173.0) * 4.0, isHero) * (1.0 - flight) + flight;
+    vec2 localPosition = position.xy * aSurface.xy * normalScale;
+    vec3 wordPosition = flightPosition + tangent * localPosition.x + across * localPosition.y;
     vAtlasUv = aAtlasRect.xy + uv * aAtlasRect.zw;
     vColor = aColorPart.rgb;
     vU = aSurface.z;
@@ -93,8 +124,10 @@ const WORD_VERTEX_SHADER = `
     vPetalBrightness = aShade.x;
     vWordBrightness = aShade.y;
     vFleck = aShade.z;
-    vNormal = normalize(mat3(modelMatrix) * aNormal);
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(wordPosition, 1.0);
+    vNormal = faceNormal;
+    vVisibility = visible;
+    vGlow = (1.0 - flight) * (0.65 + isHero * 0.85);
+    gl_Position = projectionMatrix * viewMatrix * vec4(wordPosition, 1.0);
   }
 `;
 
@@ -111,10 +144,12 @@ const WORD_FRAGMENT_SHADER = `
   varying float vWordBrightness;
   varying float vFleck;
   varying vec3 vNormal;
+  varying float vVisibility;
+  varying float vGlow;
 
   void main() {
     float ink = texture2D(map, vAtlasUv).a;
-    if (ink < 0.02) discard;
+    if (ink < 0.02 || vVisibility < 0.5) discard;
 
     vec3 surfaceNormal = normalize(vNormal);
     if (!gl_FrontFacing) surfaceNormal = -surfaceNormal;
@@ -140,7 +175,8 @@ const WORD_FRAGMENT_SHADER = `
       color *= vWordBrightness;
     }
 
-    gl_FragColor = vec4(color * lighting, 0.85);
+    color = mix(color * lighting, mix(color, whiteColor, 0.38) * (1.0 + vGlow), vGlow);
+    gl_FragColor = vec4(color, 0.85);
     #include <colorspace_fragment>
   }
 `;
@@ -226,8 +262,16 @@ function FlowerAttributeDiagnostics() {
 function FlowerCamera() {
   const { camera, gl } = useThree();
   const controlsRef = useRef(null);
+  const cameraProgress = useRef(0);
+  const finalPosition = useMemo(() => new Vector3(...SUNFLOWER_CAMERA.position), []);
+  const initialPosition = useMemo(() => {
+    const target = new Vector3(...SUNFLOWER_CAMERA.target);
+    return target.add(finalPosition.clone().sub(target).multiplyScalar(1.3));
+  }, [finalPosition]);
 
   useEffect(() => {
+    camera.position.copy(initialPosition);
+    cameraProgress.current = 0;
     const controls = new OrbitControls(camera, gl.domElement);
     controls.target.set(...SUNFLOWER_CAMERA.target);
     controls.enableRotate = false;
@@ -235,7 +279,7 @@ function FlowerCamera() {
     controls.enableZoom = true;
     controls.enableDamping = true;
     controls.minDistance = 4.5;
-    controls.maxDistance = camera.position.distanceTo(controls.target);
+    controls.maxDistance = finalPosition.distanceTo(controls.target);
     controls.zoomSpeed = 0.7;
     controls.update();
     controlsRef.current = controls;
@@ -244,9 +288,15 @@ function FlowerCamera() {
       controls.dispose();
       controlsRef.current = null;
     };
-  }, [camera, gl]);
+  }, [camera, finalPosition, gl, initialPosition]);
 
-  useFrame(() => controlsRef.current?.update());
+  useFrame((_, delta) => {
+    if (!controlsRef.current) return;
+    cameraProgress.current = Math.min(1, cameraProgress.current + delta / 2);
+    const eased = cameraProgress.current * cameraProgress.current * (3 - 2 * cameraProgress.current);
+    camera.position.lerpVectors(initialPosition, finalPosition, eased);
+    controlsRef.current.update();
+  });
   return null;
 }
 
@@ -254,6 +304,13 @@ function FlowerWords({ atlas }) {
   const points = useMemo(() => createSunflowerShape(), []);
   const geometry = useMemo(() => createWordGeometry(points, atlas.phrases), [atlas, points]);
   const themeColors = useMemo(() => getThemeColors(), []);
+  const cameraVectors = useMemo(() => ({
+    position: new Vector3(),
+    forward: new Vector3(),
+    right: new Vector3(),
+    up: new Vector3(),
+    viewSize: new Vector3(1, 1, 0),
+  }), []);
   const material = useMemo(() => new ShaderMaterial({
     uniforms: {
       map: { value: atlas.texture },
@@ -261,6 +318,11 @@ function FlowerWords({ atlas }) {
       time: { value: 0 },
       whiteColor: { value: themeColors.white },
       brownColor: { value: themeColors.disc },
+      cameraPositionWorld: { value: cameraVectors.position },
+      cameraForward: { value: cameraVectors.forward },
+      cameraRight: { value: cameraVectors.right },
+      cameraUp: { value: cameraVectors.up },
+      scatterViewSize: { value: cameraVectors.viewSize },
     },
     vertexShader: WORD_VERTEX_SHADER,
     fragmentShader: WORD_FRAGMENT_SHADER,
@@ -268,8 +330,9 @@ function FlowerWords({ atlas }) {
     depthWrite: true,
     depthFunc: LessDepth,
     side: DoubleSide,
-  }), [atlas, themeColors]);
+  }), [atlas, cameraVectors, themeColors]);
   const viewport = useThree((state) => state.viewport);
+  const { camera, size } = useThree();
   const scale = getFlowerScale(viewport.width, viewport.height);
   const group = useRef(null);
   const materialRef = useRef(null);
@@ -285,8 +348,15 @@ function FlowerWords({ atlas }) {
 
   useFrame((_, delta) => {
     if (materialRef.current) {
-      materialRef.current.uniforms.progress.value = sunflowerProgress.current;
-      materialRef.current.uniforms.time.value += delta;
+      const uniforms = materialRef.current.uniforms;
+      uniforms.progress.value = sunflowerProgress.current;
+      uniforms.time.value += delta;
+      camera.getWorldDirection(cameraVectors.forward);
+      cameraVectors.position.copy(camera.position);
+      cameraVectors.right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
+      cameraVectors.up.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
+      const viewHeight = 2 * Math.tan((camera.fov * Math.PI) / 360) * 8;
+      cameraVectors.viewSize.set(viewHeight * (size.width / size.height), viewHeight, 0);
     }
     if (group.current) group.current.rotation.y += delta * FLOWER_ROTATION_SPEED;
   });
@@ -379,7 +449,6 @@ export function createWordGeometry(points, atlasPhrases) {
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
 
   const positions = new Float32Array(points.length * 4);
-  const startPositions = new Float32Array(points.length * 3);
   const directions = new Float32Array(points.length * 3);
   const normals = new Float32Array(points.length * 3);
   const surfaceData = new Float32Array(points.length * 4);
@@ -391,13 +460,7 @@ export function createWordGeometry(points, atlasPhrases) {
   points.forEach((point, index) => {
     const phrase = atlasPhrases[point.language];
     const wordSize = calculateWordSize(point, phrase);
-    const driftSeed = stableVariation(index + 947) * Math.PI * 2;
-    positions.set([point.position.x, point.position.y, point.position.z, driftSeed], index * 4);
-    startPositions.set([
-      (stableVariation(index + 301) - 0.5) * 9,
-      (stableVariation(index + 521) - 0.5) * 12,
-      (stableVariation(index + 743) - 0.5) * 4,
-    ], index * 3);
+    positions.set([point.position.x, point.position.y, point.position.z, index], index * 4);
     directions.set([point.direction.x, point.direction.y, point.direction.z], index * 3);
     normals.set([point.normal.x, point.normal.y, point.normal.z], index * 3);
     surfaceData.set([wordSize.width, wordSize.height, point.u, point.v], index * 4);
@@ -418,7 +481,6 @@ export function createWordGeometry(points, atlasPhrases) {
   });
 
   setInstanceAttribute(geometry, 'aPosition', positions, 4);
-  setInstanceAttribute(geometry, 'aStartPosition', startPositions, 3);
   setInstanceAttribute(geometry, 'aDirection', directions, 3);
   setInstanceAttribute(geometry, 'aNormal', normals, 3);
   setInstanceAttribute(geometry, 'aSurface', surfaceData, 4);
