@@ -6,6 +6,7 @@ import {
   PETALS,
   STEM_BEND,
   stemPoint,
+  createSunflowerShape,
 } from './sunflowerShape.js';
 
 export const BUILD_CAMERA = Object.freeze({
@@ -42,6 +43,7 @@ const CAMERA_REFERENCE_ASPECT = 16 / 9;
 const PHONE_DISTANCE_EXPANSION = 0.84;
 const HEAD_CENTER = getHeadFrame().center;
 const HEAD_DIAMETER = getHeadDiameter();
+const FULL_FLOWER_BOUNDS = getFullFlowerBounds();
 const BLOOM_CAMERA_KEYFRAMES = [
   makeTargetFrame(7.5, 4.5, { x: 0.28, y: -0.66, z: 0.7 }),
   makeTargetFrame(8.5, 4.1, { x: 0.34, y: -0.47, z: 0.81 }),
@@ -128,13 +130,9 @@ function sampleFinalShot(time, aspect) {
   const frame = getFinalPetalFrame(getFinalFlowerAngle());
   const phone = aspect < 1;
   const zoomWidthFraction = phone ? FINAL_SHOT.zoomInScreenWidthPhone : FINAL_SHOT.zoomInScreenWidthLaptop;
-  const finalWidthFraction = phone ? FINAL_SHOT.finalHeadWidthPhone : FINAL_SHOT.finalHeadWidthLaptop;
   const zoomDistance = getFinalCameraDistance(aspect, zoomWidthFraction);
-  const widthDistance = getHeadDiameter() / (2 * Math.tan(radians(40) / 2) * aspect * finalWidthFraction);
-  const fullHeadHeightDistance = getHeadDiameter() / (2 * Math.tan(radians(40) / 2) * 0.9);
-  const finalDistance = Math.max(widthDistance, fullHeadHeightDistance);
   const zoomPose = makePetalPose(frame, zoomDistance, time, 0.0015);
-  const finalPose = makeHeadPose(frame, finalDistance, time, 0.005);
+  const finalPose = makeFullFlowerPose(frame, getFullFlowerFitDistance(aspect), time, 0.005);
   let targetPose;
   if (time < FINAL_SHOT.turnEndsAt) {
     const turnProgress = smoothStep((time - FINAL_SHOT.sweepEndsAt) / FINAL_SHOT.turnSeconds);
@@ -171,14 +169,42 @@ function makePetalPose(frame, distance, time, driftFraction) {
   return { position: add(position, drift), lookAt: frame.focus, target: frame.focus, up: cameraUp };
 }
 
-function makeHeadPose(frame, distance, time, driftFraction) {
-  const normal = frame.normal;
-  const target = rotateAroundY(HEAD_CENTER, getFinalFlowerAngle());
-  const position = add(target, scale(normal, distance));
-  const cameraUp = normalize(cross(normal, frame.tangent));
+function makeFullFlowerPose(frame, distance, time, driftFraction) {
+  const angle = getFinalFlowerAngle();
+  const target = rotateAroundY(FULL_FLOWER_BOUNDS.center, angle);
+  const position = add(target, scale(frame.normal, distance));
+  const cameraUp = normalize(cross(frame.normal, frame.tangent));
   const driftAmount = distance * driftFraction;
-  const drift = { x: Math.sin(time * 0.31) * driftAmount, y: Math.sin(time * 0.23) * driftAmount * 0.4, z: Math.cos(time * 0.27) * driftAmount * 0.3 };
+  const drift = {
+    x: Math.sin(time * 0.31) * driftAmount,
+    y: Math.sin(time * 0.23) * driftAmount * 0.4,
+    z: Math.cos(time * 0.27) * driftAmount * 0.3,
+  };
   return { position: add(position, drift), lookAt: target, target, up: cameraUp };
+}
+
+export function getFullFlowerFitDistance(aspect) {
+  const verticalHalfFov = radians(40) / 2;
+  const horizontalHalfFov = Math.atan(Math.tan(verticalHalfFov) * aspect);
+  const limitingHalfFov = Math.min(verticalHalfFov, horizontalHalfFov);
+  return (FULL_FLOWER_BOUNDS.radius / Math.sin(limitingHalfFov)) * 1.1;
+}
+
+function getFullFlowerBounds() {
+  const positions = createSunflowerShape().map(({ position }) => position);
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let maxRadialDistance = 0;
+  positions.forEach(({ x, y, z }) => {
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+    maxRadialDistance = Math.max(maxRadialDistance, Math.hypot(x, z));
+  });
+  const center = { x: 0, y: (minY + maxY) / 2, z: 0 };
+  return {
+    center,
+    radius: Math.hypot(maxRadialDistance, (maxY - minY) / 2),
+  };
 }
 
 function interpolatePoses(first, second, amount) {
@@ -221,11 +247,12 @@ function createCameraKeyframes() {
     FINAL_SHOT.zoomInEndsAt,
     0.0015,
   );
-  const finalDistance = Math.max(
-    getHeadDiameter() / (2 * Math.tan(radians(40) / 2) * CAMERA_REFERENCE_ASPECT * FINAL_SHOT.finalHeadWidthLaptop),
-    getHeadDiameter() / (2 * Math.tan(radians(40) / 2) * 0.9),
+  const finalPose = makeFullFlowerPose(
+    finalFrame,
+    getFullFlowerFitDistance(CAMERA_REFERENCE_ASPECT),
+    FINAL_SHOT.zoomOutEndsAt,
+    0.005,
   );
-  const finalPose = makeHeadPose(finalFrame, finalDistance, FINAL_SHOT.zoomOutEndsAt, 0.005);
   return [
     ...existingFrames.filter(({ time }) => time < FINAL_SHOT.turnEndsAt),
     makeFrame(FINAL_SHOT.turnEndsAt, turnPose.position, turnPose.lookAt),

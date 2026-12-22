@@ -13,6 +13,7 @@ import {
   CAMERA_KEYFRAMES,
   FINAL_SHOT,
   getFinalCameraDistance,
+  getFullFlowerFitDistance,
   getFinalFlowerAngle,
   getFinalPetalFrame,
   getFlowerTwirlAngle,
@@ -58,32 +59,32 @@ test('final shot faces and levels the featured petal, holds, and ends on a fitte
   expect(distance(holdStart.position, holdEnd.position)).toBeLessThan(distance(holdStart.position, holdStart.target) * 0.0031);
   expect(FINAL_SHOT.holdEndsAt - FINAL_SHOT.zoomInEndsAt).toBe(7);
 
-  const headPoints = createSunflowerShape().filter(({ part }) => ['petal', 'disc', 'sepal'].includes(part));
-  for (const [aspect, expectedRange] of [[16 / 9, [0.45, 0.6]], [390 / 844, [0.75, 0.92]]]) {
-    const finalPose = sampleCameraPath(FINAL_SHOT.zoomOutEndsAt, aspect);
-    const camera = new PerspectiveCamera(40, aspect, 0.1, 100);
-    camera.position.set(finalPose.position.x, finalPose.position.y, finalPose.position.z);
-    camera.up.set(finalPose.up.x, finalPose.up.y, finalPose.up.z);
-    camera.lookAt(finalPose.lookAt.x, finalPose.lookAt.y, finalPose.lookAt.z);
-    camera.updateMatrixWorld();
-    const angle = getFinalFlowerAngle();
-    const projected = headPoints.map(({ position }) => (
-      new Vector3(...Object.values(rotateY(position, angle))).project(camera)
-    ));
-    const minX = Math.min(...projected.map(({ x }) => x));
-    const maxX = Math.max(...projected.map(({ x }) => x));
-    const minY = Math.min(...projected.map(({ y }) => y));
-    const maxY = Math.max(...projected.map(({ y }) => y));
-    const widthFraction = (maxX - minX) / 2;
-    expect(minX).toBeGreaterThan(-1);
-    expect(maxX).toBeLessThan(1);
-    expect(minY).toBeGreaterThan(-1);
-    expect(maxY).toBeLessThan(1);
-    expect(widthFraction).toBeGreaterThan(expectedRange[0]);
-    expect(widthFraction).toBeLessThan(expectedRange[1]);
+  const flowerPoints = createSunflowerShape();
+  for (const aspect of [16 / 9, 390 / 844]) {
+    for (const time of [FINAL_SHOT.zoomOutEndsAt, FINAL_SHOT.zoomOutEndsAt + 4]) {
+      const finalPose = sampleCameraPath(time, aspect);
+      const camera = new PerspectiveCamera(40, aspect, 0.1, 100);
+      camera.position.set(finalPose.position.x, finalPose.position.y, finalPose.position.z);
+      camera.up.set(finalPose.up.x, finalPose.up.y, finalPose.up.z);
+      camera.lookAt(finalPose.lookAt.x, finalPose.lookAt.y, finalPose.lookAt.z);
+      camera.updateMatrixWorld();
+      const angle = getFinalFlowerAngle();
+      const projected = flowerPoints.map(({ position }) => (
+        new Vector3(...Object.values(rotateY(position, angle))).project(camera)
+      ));
+      const minX = Math.min(...projected.map(({ x }) => x));
+      const maxX = Math.max(...projected.map(({ x }) => x));
+      const minY = Math.min(...projected.map(({ y }) => y));
+      const maxY = Math.max(...projected.map(({ y }) => y));
+      expect(minX, `${aspect} at ${time}s left`).toBeGreaterThan(-1);
+      expect(maxX, `${aspect} at ${time}s right`).toBeLessThan(1);
+      expect(minY, `${aspect} at ${time}s bottom`).toBeGreaterThan(-1);
+      expect(maxY, `${aspect} at ${time}s top`).toBeLessThan(1);
+    }
   }
 
   expect(getFinalCameraDistance(16 / 9, FINAL_SHOT.zoomInScreenWidthLaptop)).toBeGreaterThan(0);
+  expect(getFullFlowerFitDistance(390 / 844)).toBeGreaterThan(getFullFlowerFitDistance(16 / 9));
 });
 
 test('camera target follows the same stem growth front as the shape', () => {
