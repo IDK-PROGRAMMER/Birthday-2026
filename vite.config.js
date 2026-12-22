@@ -3,6 +3,7 @@ import { defineConfig } from 'vite'
 
 // https://vite.dev/config/
 export default defineConfig({
+  base: '/Birthday-2026/',
   devtools: {
     // Remove this `apply` property to enable devtools for build as well
     apply: 'serve',
