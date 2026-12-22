@@ -30,9 +30,10 @@ test('waits for fonts and packs every phrase once with atlas coordinates', async
   const atlas = await createPhraseAtlas(phrases);
 
   expect(contexts[0].font.endsWith('sans-serif')).toBe(true);
-  expect(atlas.phrases).toHaveLength(118);
-  expect(drawCalls).toHaveLength(118);
-  expect(atlas.phrases.map(({ text }) => text)).toEqual(phrases.map(({ text }) => text));
+  expect(atlas.phrases).toHaveLength(119);
+  expect(drawCalls).toHaveLength(119);
+  expect(atlas.phrases.slice(0, 118).map(({ text }) => text)).toEqual(phrases.map(({ text }) => text));
+  expect(atlas.phrases[118].text).toBe('Happy Birthday');
   expect(atlas.phrases[5].direction).toBe('rtl');
   expect(atlas.phrases.every(({ width }) => width >= 256)).toBe(true);
   expect(atlas.phrases.every(({ u, v, uWidth, vHeight }) => (

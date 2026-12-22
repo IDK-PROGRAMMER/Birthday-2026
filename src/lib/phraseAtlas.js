@@ -10,9 +10,13 @@ const MIN_PHRASE_WIDTH = 256;
 const ROW_HEIGHT = 112;
 const TEXT_COLOR = '#f5f5f0';
 const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufefc]/u;
+const FEATURED_PHRASE = { lang: 'English featured', text: 'Happy Birthday' };
 
 /** Draw each phrase once and return its shared texture and atlas coordinates. */
 export async function createPhraseAtlas(phrases = languageData) {
+  const atlasPhrases = phrases.some(({ text }) => text === FEATURED_PHRASE.text)
+    ? phrases
+    : [...phrases, FEATURED_PHRASE];
   await document.fonts.ready;
 
   const measureCanvas = document.createElement('canvas');
@@ -20,7 +24,7 @@ export async function createPhraseAtlas(phrases = languageData) {
   if (!measureContext) throw new Error('Canvas 2D is not available.');
   measureContext.font = `${FONT_SIZE}px ${FONT_FAMILY}`;
 
-  const layout = packPhrases(phrases, measureContext);
+  const layout = packPhrases(atlasPhrases, measureContext);
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_WIDTH;
   canvas.height = layout.height;

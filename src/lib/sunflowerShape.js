@@ -2,6 +2,7 @@ import { BUILD_TIMING } from './buildTiming.js';
 
 const LANGUAGE_COUNT = 118;
 const GOLDEN_ANGLE = (137.5 * Math.PI) / 180;
+export const HAPPY_PETAL_INDEX = 0;
 export const STEM_BEND = {
   bendAzimuthDegrees: 35,
   tipAngleFromVerticalDegrees: 32,
@@ -33,10 +34,7 @@ const PETAL_BASE_RADIUS = 0.54;
 const HEAD_RADIUS = PETAL_BASE_RADIUS + PETAL_LAYERS[0].length;
 const STEM_LENGTH = HEAD_RADIUS * 2 * 1.4;
 const STEM_RADIUS = HEAD_RADIUS * 0.03;
-const PETAL_COUNTS = [
-  ...Array(12).fill(Math.floor(11100 / 21) + 1),
-  ...Array(9).fill(Math.floor(11100 / 21)),
-];
+export const PETAL_COUNTS = [100, ...Array(20).fill(550)];
 const STEM_CURVE_DATA = createStemCurveData();
 
 const HEAD_FRAME = createHeadFrame();
@@ -92,7 +90,7 @@ function addPetals(points, random, petals) {
       bowl: 0.14,
       part: 'petal',
       petalNumber: petal.petalNumber,
-      jitter: 0.002,
+      jitter: petal.petalNumber === HAPPY_PETAL_INDEX ? 0 : 0.002,
     });
   });
 }
@@ -269,6 +267,7 @@ function addDisc(points) {
       u: radius / discRadius,
       v: ((angle / (Math.PI * 2)) % 1) * 2 - 1,
       petalNumber: -1,
+      featured: false,
     });
   }
 }
@@ -455,6 +454,7 @@ function addLeafSurface({
       u,
       v,
       petalNumber,
+      featured: petalNumber === HAPPY_PETAL_INDEX,
       leafNumber,
     });
   }

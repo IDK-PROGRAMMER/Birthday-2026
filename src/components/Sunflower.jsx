@@ -18,11 +18,13 @@ import {
   createSunflowerShape,
   getHeadDiameter,
   getHeadFrame,
+  PETAL_COUNTS,
   PETALS,
 } from '../lib/sunflowerShape';
 import { sunflowerProgress } from '../lib/sunflowerProgress';
 import {
   BUILD_CAMERA,
+  FINAL_SHOT,
   getFlowerTwirlAngle,
   sampleCameraPath,
 } from '../lib/sunflowerCamera';
@@ -35,7 +37,6 @@ const PART_COLORS = {
   sepal: '--color-leaf-green',
 };
 const WHITE_COLOR = '--color-white';
-const PETAL_POINT_COUNTS = [...Array(12).fill(529), ...Array(9).fill(528)];
 const ASSEMBLY_SECONDS = BUILD_TIMING.animationEnd;
 const BLOOM_START_SECONDS = BUILD_TIMING.bloomStart;
 const BLOOM_DURATION_SECONDS = BUILD_TIMING.bloomEnd - BUILD_TIMING.bloomStart;
@@ -93,6 +94,7 @@ const WORD_VERTEX_SHADER = `
   varying vec3 vNormal;
   varying float vVisibility;
   varying float vGlow;
+  varying float vFeatured;
 
   float hash(float value) {
     return fract(sin(value * 127.1 + 311.7) * 43758.5453);
@@ -149,6 +151,7 @@ const WORD_VERTEX_SHADER = `
     float flight = flightRaw * flightRaw * (3.0 - 2.0 * flightRaw);
     float isPrelude = step(0.5, 1.0 - step(0.5, mod(instanceId, 17.0)));
     float isHero = aColorPart.w > 0.5 && aColorPart.w < 3.5 ? aShade.z : 0.0;
+    float isFeatured = step(1.5, aShade.y);
     float isStarted = step(startTime, elapsed);
     float visible = max(isPrelude * (1.0 - isStarted), isStarted);
     vec3 finalLocal = aPosition.xyz;
@@ -256,6 +259,7 @@ const WORD_VERTEX_SHADER = `
     float heroScatter = isHero * (1.0 - flight);
     float heroScale = 5.0 + hash(instanceId + 173.0) * 3.0;
     float normalScale = mix(1.0, heroScale, max(heroAmount, heroScatter));
+    normalScale *= mix(1.0, 2.5, isFeatured);
     vec3 heroLift = finalNormal * (0.01 + hash(instanceId + 239.0) * 0.02) * heroAmount;
     vec3 heroCenter = mix(flightPosition, finalPosition + heroLift, flight);
     if (heroAmount > 0.0) {
@@ -281,6 +285,7 @@ const WORD_VERTEX_SHADER = `
     vNormal = faceNormal;
     vVisibility = visible;
     vGlow = min(1.0, (1.0 - flight) * 0.65 + max(heroAmount, heroScatter) * 0.35);
+    vFeatured = isFeatured;
     gl_Position = projectionMatrix * viewMatrix * vec4(wordPosition, 1.0);
   }
 `;
@@ -300,6 +305,7 @@ const WORD_FRAGMENT_SHADER = `
   varying vec3 vNormal;
   varying float vVisibility;
   varying float vGlow;
+  varying float vFeatured;
 
   void main() {
     float ink = texture2D(map, vAtlasUv).a;
@@ -316,6 +322,7 @@ const WORD_FRAGMENT_SHADER = `
       color = mix(base, tip, smoothstep(0.02, 0.98, vU));
       color *= 0.72 + 0.28 * smoothstep(0.0, 0.45, vU);
       color *= vPetalBrightness * vWordBrightness;
+      color = mix(color, mix(vColor, whiteColor, 0.68) * 1.12, vFeatured);
     } else if (vPart < 1.5) {
       vec3 darkBrown = vColor * 0.58;
       vec3 fleckBrown = mix(vColor, whiteColor, 0.22);
@@ -395,6 +402,7 @@ export function Sunflower() {
         </>}
         <DriftingStars />
       </Canvas>
+      <FinalScrollHint />
     </section>
   );
 }
@@ -420,7 +428,7 @@ function FlowerCamera() {
   useFrame((_, delta) => {
     const reducedMotion = !developmentTimeOverride
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const cameraTime = reducedMotion ? 18 : animationClockSeconds;
+    const cameraTime = reducedMotion ? FINAL_SHOT.zoomOutEndsAt : animationClockSeconds;
     const path = sampleCameraPath(
       cameraTime,
       size.width / Math.max(size.height, 1),
@@ -446,6 +454,7 @@ function FlowerCamera() {
       followedTargetRef.current = null;
     }
     camera.position.set(path.position.x, path.position.y, path.position.z);
+    camera.up.set(path.up?.x ?? 0, path.up?.y ?? 1, path.up?.z ?? 0);
     camera.lookAt(path.lookAt.x, path.lookAt.y, path.lookAt.z);
     camera.updateMatrixWorld();
   });
@@ -523,7 +532,13 @@ function FlowerWords({ atlas }) {
       cameraVectors.right.setFromMatrixColumn(camera.matrixWorld, 0).normalize();
       cameraVectors.up.setFromMatrixColumn(camera.matrixWorld, 1).normalize();
     }
-    if (group.current) group.current.rotation.y = getFlowerTwirlAngle(animationClockSeconds);
+    if (group.current) {
+      const reducedMotion = !developmentTimeOverride
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      group.current.rotation.y = getFlowerTwirlAngle(
+        reducedMotion ? FINAL_SHOT.zoomOutEndsAt : animationClockSeconds,
+      );
+    }
   });
 
   return (
@@ -538,6 +553,11 @@ function AssemblyProgressDriver() {
   const motionPreferenceRef = useRef(null);
 
   useEffect(() => {
+    if (import.meta.env.DEV) {
+      console.info(
+        `[Sunflower] Total animation length: ${FINAL_SHOT.zoomOutEndsAt.toFixed(1)} seconds; scroll hint at ${FINAL_SHOT.hintStartsAt.toFixed(1)} seconds.`,
+      );
+    }
     const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
     motionPreferenceRef.current = motionPreference;
     const developmentClock = getDevelopmentClock(window.location.search, import.meta.env.DEV);
@@ -585,6 +605,27 @@ function AssemblyProgressDriver() {
   });
 
   return null;
+}
+
+function FinalScrollHint() {
+  const [visible, setVisible] = useState(() => (
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const reducedMotion = !developmentTimeOverride
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      setVisible(reducedMotion || animationClockSeconds >= FINAL_SHOT.hintStartsAt);
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return (
+    <a className={`scroll-hint${visible ? ' scroll-hint-visible' : ''}`} href="#greeting">
+      scroll down
+    </a>
+  );
 }
 
 function DriftingStars() {
@@ -644,7 +685,9 @@ export function createWordGeometry(points, atlasPhrases) {
   const heroIndices = selectHeroIndices(points);
 
   points.forEach((point, index) => {
-    const phrase = atlasPhrases[point.language];
+    const phrase = point.featured
+      ? atlasPhrases.find(({ text }) => text === 'Happy Birthday')
+      : atlasPhrases[point.language];
     const wordSize = calculateWordSize(point, phrase);
     positions.set([point.position.x, point.position.y, point.position.z, index], index * 4);
     directions.set([point.direction.x, point.direction.y, point.direction.z], index * 3);
@@ -662,7 +705,7 @@ export function createWordGeometry(points, atlasPhrases) {
     colorParts[index * 4 + 3] = partNumber(point.part);
     shades.set([
       point.part === 'petal' ? point.petalNumber : -1,
-      0.96 + stableVariation(index + 107) * 0.08,
+      point.featured ? 2 : 0.96 + stableVariation(index + 107) * 0.08,
       point.part === 'disc'
         ? stableVariation(index + 821) > 0.79 ? 1 : 0
         : heroIndices.has(index) ? 1 : 0,
@@ -695,7 +738,7 @@ function selectHeroIndices(points) {
   const random = createSeededRandom(0x51f10e);
   const groups = new Map();
   points.forEach((point, index) => {
-    if (point.part === 'disc' || point.part === 'sepal') return;
+    if (point.part === 'disc' || point.part === 'sepal' || point.featured) return;
     const groupName = point.part === 'petal'
       ? `petal-${point.petalNumber}`
       : point.part === 'leaf'
@@ -708,7 +751,11 @@ function selectHeroIndices(points) {
   const heroes = new Set();
   for (const [groupName, candidates] of groups) {
     const requestedCount = groupName.startsWith('petal-')
-      ? 11
+      ? groupName === 'petal-0'
+        ? 0
+        : groupName === 'petal-1'
+          ? 22
+          : 11
       : groupName === 'stem'
         ? 69
         : groupName === 'leaf-2'
@@ -764,7 +811,7 @@ function getSurfaceAreaPerPoint(point) {
     const outer = point.petalNumber < 13;
     const length = outer ? 1.45 : 1.12;
     const width = outer ? 0.43 : 0.37;
-    const pointCount = PETAL_POINT_COUNTS[point.petalNumber];
+    const pointCount = PETAL_COUNTS[point.petalNumber];
     return getParametricCellArea(point.u, length, width, pointCount);
   }
 

@@ -11,6 +11,10 @@ import { BUILD_TIMING } from '../src/lib/buildTiming';
 import {
   BUILD_CAMERA,
   CAMERA_KEYFRAMES,
+  FINAL_SHOT,
+  getFinalCameraDistance,
+  getFinalFlowerAngle,
+  getFinalPetalFrame,
   getFlowerTwirlAngle,
   growthFront,
   ROTATION_SECONDS_PER_TURN,
@@ -31,12 +35,55 @@ test('camera path has no large 60 fps position steps', () => {
   const maximumStep = (getStemLength() + getHeadDiameter()) * 0.02;
   for (const aspect of [16 / 9, 390 / 844]) {
     let previous = sampleCameraPath(0, aspect).position;
-    for (let frame = 1; frame <= 18 * 60; frame += 1) {
+    for (let frame = 1; frame <= FINAL_SHOT.hintStartsAt * 60; frame += 1) {
       const current = sampleCameraPath(frame / 60, aspect).position;
       expect(distance(previous, current), `${aspect} frame ${frame}`).toBeLessThanOrEqual(maximumStep);
       previous = current;
     }
   }
+});
+
+test('final shot faces and levels the featured petal, holds, and ends on a fitted flower', () => {
+  const finalAngle = getFinalFlowerAngle();
+  expect(getFlowerTwirlAngle(FINAL_SHOT.turnEndsAt + 3)).toBeCloseTo(finalAngle, 10);
+  const frame = getFinalPetalFrame(finalAngle);
+  const close = sampleCameraPath(FINAL_SHOT.zoomInEndsAt, 16 / 9);
+  const cameraDirection = unit(subtract(close.target, close.position));
+  expect(dot(cameraDirection, multiply(frame.normal, -1))).toBeGreaterThan(Math.cos(5 * Math.PI / 180));
+  const screenRight = unit(cross(close.up, multiply(cameraDirection, -1)));
+  expect(dot(screenRight, frame.tangent)).toBeGreaterThan(Math.cos(5 * Math.PI / 180));
+
+  const holdStart = sampleCameraPath(FINAL_SHOT.zoomInEndsAt, 16 / 9);
+  const holdEnd = sampleCameraPath(FINAL_SHOT.holdEndsAt, 16 / 9);
+  expect(distance(holdStart.position, holdEnd.position)).toBeLessThan(distance(holdStart.position, holdStart.target) * 0.0031);
+  expect(FINAL_SHOT.holdEndsAt - FINAL_SHOT.zoomInEndsAt).toBe(7);
+
+  const headPoints = createSunflowerShape().filter(({ part }) => ['petal', 'disc', 'sepal'].includes(part));
+  for (const [aspect, expectedRange] of [[16 / 9, [0.45, 0.6]], [390 / 844, [0.75, 0.92]]]) {
+    const finalPose = sampleCameraPath(FINAL_SHOT.zoomOutEndsAt, aspect);
+    const camera = new PerspectiveCamera(40, aspect, 0.1, 100);
+    camera.position.set(finalPose.position.x, finalPose.position.y, finalPose.position.z);
+    camera.up.set(finalPose.up.x, finalPose.up.y, finalPose.up.z);
+    camera.lookAt(finalPose.lookAt.x, finalPose.lookAt.y, finalPose.lookAt.z);
+    camera.updateMatrixWorld();
+    const angle = getFinalFlowerAngle();
+    const projected = headPoints.map(({ position }) => (
+      new Vector3(...Object.values(rotateY(position, angle))).project(camera)
+    ));
+    const minX = Math.min(...projected.map(({ x }) => x));
+    const maxX = Math.max(...projected.map(({ x }) => x));
+    const minY = Math.min(...projected.map(({ y }) => y));
+    const maxY = Math.max(...projected.map(({ y }) => y));
+    const widthFraction = (maxX - minX) / 2;
+    expect(minX).toBeGreaterThan(-1);
+    expect(maxX).toBeLessThan(1);
+    expect(minY).toBeGreaterThan(-1);
+    expect(maxY).toBeLessThan(1);
+    expect(widthFraction).toBeGreaterThan(expectedRange[0]);
+    expect(widthFraction).toBeLessThan(expectedRange[1]);
+  }
+
+  expect(getFinalCameraDistance(16 / 9, FINAL_SHOT.zoomInScreenWidthLaptop)).toBeGreaterThan(0);
 });
 
 test('camera target follows the same stem growth front as the shape', () => {
@@ -90,6 +137,7 @@ test('head centre stays in view throughout the bloom on laptop and phone aspects
       const center = rotateY(headCenter, angle);
       const camera = new PerspectiveCamera(40, aspect, 0.1, 100);
       camera.position.set(path.position.x, path.position.y, path.position.z);
+      camera.up.set(path.up?.x ?? 0, path.up?.y ?? 1, path.up?.z ?? 0);
       camera.lookAt(path.lookAt.x, path.lookAt.y, path.lookAt.z);
       camera.updateMatrixWorld();
       const projected = new Vector3(center.x, center.y, center.z).project(camera);
@@ -134,6 +182,31 @@ test('flower twirl stays still through the build and eases to one turn per minut
 
 function distance(first, second) {
   return Math.hypot(first.x - second.x, first.y - second.y, first.z - second.z);
+}
+
+function subtract(first, second) {
+  return { x: first.x - second.x, y: first.y - second.y, z: first.z - second.z };
+}
+
+function unit(vector) {
+  const length = Math.hypot(vector.x, vector.y, vector.z);
+  return { x: vector.x / length, y: vector.y / length, z: vector.z / length };
+}
+
+function multiply(vector, amount) {
+  return { x: vector.x * amount, y: vector.y * amount, z: vector.z * amount };
+}
+
+function dot(first, second) {
+  return first.x * second.x + first.y * second.y + first.z * second.z;
+}
+
+function cross(first, second) {
+  return {
+    x: first.y * second.z - first.z * second.y,
+    y: first.z * second.x - first.x * second.z,
+    z: first.x * second.y - first.y * second.x,
+  };
 }
 
 function mix(first, second, amount) {
