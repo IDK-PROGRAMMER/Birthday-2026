@@ -11,9 +11,10 @@ import {
   LessDepth,
   ShaderMaterial,
   Vector3,
+  Vector4,
 } from 'three';
 import { createPhraseAtlas } from '../lib/phraseAtlas';
-import { createSunflowerShape } from '../lib/sunflowerShape';
+import { createSunflowerShape, PETALS } from '../lib/sunflowerShape';
 import { sunflowerProgress } from '../lib/sunflowerProgress';
 
 const PART_COLORS = {
@@ -27,10 +28,10 @@ const WHITE_COLOR = '--color-white';
 const PETAL_POINT_COUNTS = [...Array(12).fill(529), ...Array(9).fill(528)];
 const ROTATION_SECONDS_PER_TURN = 60;
 const FLOWER_ROTATION_SPEED = (2 * Math.PI) / ROTATION_SECONDS_PER_TURN;
-const ASSEMBLY_SECONDS = 9.5;
+const ASSEMBLY_SECONDS = 10.2;
 const BLOOM_START_SECONDS = 6;
-const BLOOM_DURATION_SECONDS = 3.5;
-const INSTANCED_ATTRIBUTE_SLOT_COUNT = 10;
+const BLOOM_DURATION_SECONDS = 4.2;
+const INSTANCED_ATTRIBUTE_SLOT_COUNT = 9;
 let didLogVertexAttributeLimit = false;
 // eslint-disable-next-line react-refresh/only-export-components -- shared by camera fit checks
 export const SUNFLOWER_CAMERA = {
@@ -49,12 +50,15 @@ const WORD_VERTEX_SHADER = `
   attribute vec4 aAtlasRect;
   attribute vec4 aColorPart;
   attribute vec4 aShade;
-  attribute vec4 aClosedPosition;
   attribute vec3 aClosedDirection;
   attribute vec3 aClosedNormal;
   uniform float progress;
   uniform float bloom;
   uniform float time;
+  uniform vec4 petalHinges[21];
+  uniform vec4 petalAxes[21];
+  uniform vec4 petalMotion[21];
+  uniform vec4 petalShape[21];
   uniform vec3 cameraPositionWorld;
   uniform vec3 cameraForward;
   uniform vec3 cameraRight;
@@ -76,6 +80,45 @@ const WORD_VERTEX_SHADER = `
     return fract(sin(value * 127.1 + 311.7) * 43758.5453);
   }
 
+  float easeInOutCubic(float value) {
+    return value < 0.5 ? 4.0 * value * value * value : 1.0 - pow(-2.0 * value + 2.0, 3.0) * 0.5;
+  }
+
+  float petalProgress(int index, float u, float elapsed) {
+    vec4 motion = petalMotion[index];
+    float raw = clamp((elapsed - motion.z - 0.35 * u) * motion.w / 2.2, 0.0, 1.0);
+    return easeInOutCubic(raw);
+  }
+
+  float rawPetalAngleAt(int index, float u, float elapsed, float timeValue) {
+    vec4 motion = petalMotion[index];
+    float opening = petalProgress(index, u, elapsed);
+    float angle = mix(motion.x, motion.y, opening);
+    angle += 0.20943951 * u * u * opening * (1.0 - opening);
+    angle += sin(timeValue * 1.04719755) * 0.02617994 * opening;
+    return angle;
+  }
+
+  float petalAngleAt(int index, float u, float elapsed, float timeValue) {
+    float angle = rawPetalAngleAt(index, u, elapsed, timeValue);
+    if (petalHinges[index].w > 0.5) {
+      int outerIndex = int(petalAxes[index].w + 0.5);
+      angle = min(angle, rawPetalAngleAt(outerIndex, u, elapsed, timeValue) - 0.10471976);
+    }
+    return angle;
+  }
+
+  vec3 rotateAroundAxis(vec3 value, vec3 axis, float angle) {
+    float cosine = cos(angle);
+    float sine = sin(angle);
+    return value * cosine + cross(axis, value) * sine + axis * dot(axis, value) * (1.0 - cosine);
+  }
+
+  float pointedWidth(float u) {
+    if (u <= 0.0 || u >= 1.0) return 0.0;
+    return u * pow(1.0 - u, 1.5) / (0.4 * pow(0.6, 1.5));
+  }
+
   void main() {
     float instanceId = aPosition.w;
     float startTime = aShade.w;
@@ -89,19 +132,49 @@ const WORD_VERTEX_SHADER = `
     float visible = max(isPrelude * (1.0 - isStarted), isStarted);
     vec3 finalLocal = aPosition.xyz;
     vec3 openPosition = (modelMatrix * vec4(finalLocal, 1.0)).xyz;
-    vec3 closedPosition = (modelMatrix * vec4(aClosedPosition.xyz, 1.0)).xyz;
     float animationSeconds = ${BLOOM_START_SECONDS.toFixed(1)} + bloom * ${BLOOM_DURATION_SECONDS.toFixed(1)};
-    float petalPhase = clamp((animationSeconds - aClosedPosition.w) / 2.0, 0.0, 1.0);
-    float petalBloom = 1.0 - (1.0 - petalPhase) * (1.0 - petalPhase);
     float discDelay = 7.7 + aSurface.z * 0.8;
-    float discPhase = clamp((animationSeconds - discDelay) / 1.0, 0.0, 1.0);
-    float discBloom = 1.0 - (1.0 - discPhase) * (1.0 - discPhase);
-    float pointBloom = bloom;
-    if (aColorPart.w < 0.5) pointBloom = petalBloom;
-    else if (aColorPart.w > 0.5 && aColorPart.w < 1.5) pointBloom = discBloom;
-    vec3 finalPosition = mix(closedPosition, openPosition, pointBloom);
-    vec3 finalTangent = normalize(mat3(modelMatrix) * mix(aClosedDirection, aDirection, pointBloom));
-    vec3 finalNormal = normalize(mat3(modelMatrix) * mix(aClosedNormal, aNormal, pointBloom));
+    float discProgress = clamp((animationSeconds - discDelay) / 1.0, 0.0, 1.0);
+    vec3 finalPosition = openPosition;
+    vec3 finalTangent = aDirection;
+    vec3 finalNormal = aNormal;
+    float wordWidth = 1.0;
+    if (aColorPart.w < 0.5) {
+      int petalIndex = int(aShade.x + 0.5);
+      vec4 hingeData = petalHinges[petalIndex];
+      vec4 axisData = petalAxes[petalIndex];
+      vec4 shapeData = petalShape[petalIndex];
+      float opening = petalProgress(petalIndex, aSurface.z, animationSeconds);
+      float currentAngle = petalAngleAt(petalIndex, aSurface.z, animationSeconds, time);
+      float angleDelta = currentAngle - petalMotion[petalIndex].y;
+      float across = aSurface.w * shapeData.y * pointedWidth(aSurface.z);
+      float twistAngle = shapeData.z * aSurface.z;
+      vec3 acrossOffset = vec3(
+        -sin(shapeData.w) * across * cos(twistAngle),
+        cos(shapeData.w) * across * cos(twistAngle),
+        across * sin(twistAngle)
+      );
+      vec3 centerLine = aPosition.xyz - acrossOffset;
+      vec3 narrowPosition = centerLine + acrossOffset * mix(0.45, 1.0, opening);
+      vec3 hinge = hingeData.xyz;
+      vec3 axis = normalize(axisData.xyz);
+      vec3 rotatedOffset = rotateAroundAxis(narrowPosition - hinge, axis, angleDelta);
+      vec3 rotatedDirection = rotateAroundAxis(aDirection, axis, angleDelta);
+      vec3 rotatedNormal = rotateAroundAxis(aNormal, axis, angleDelta);
+      float layerOffset = hingeData.w < 0.5 ? 0.015 * 1.99 : 0.02 * 1.99;
+      finalPosition = (modelMatrix * vec4(hinge + rotatedOffset + rotatedNormal * layerOffset, 1.0)).xyz;
+      finalTangent = rotatedDirection;
+      finalNormal = rotatedNormal;
+      wordWidth = mix(0.45, 1.0, opening);
+    } else if (aColorPart.w > 0.5 && aColorPart.w < 1.5) {
+      vec3 discClosedPosition = vec3(aPosition.x * 0.15, 0.55 + aPosition.y * 0.15, aPosition.y * 0.15);
+      vec3 discLocalPosition = mix(discClosedPosition, aPosition.xyz, discProgress) * mix(0.85, 1.0, discProgress);
+      finalPosition = (modelMatrix * vec4(discLocalPosition, 1.0)).xyz;
+      finalTangent = mix(aClosedDirection, aDirection, discProgress);
+      finalNormal = mix(aClosedNormal, aNormal, discProgress);
+    }
+    finalTangent = normalize(mat3(modelMatrix) * finalTangent);
+    finalNormal = normalize(mat3(modelMatrix) * finalNormal);
     vec3 startCenter = cameraPositionWorld + cameraForward * 8.0;
     vec3 scatterOffset = cameraRight * ((hash(instanceId + 47.0) - 0.5) * scatterViewSize.x * 3.0)
       + cameraUp * ((hash(instanceId + 71.0) - 0.5) * scatterViewSize.y * 3.0)
@@ -130,13 +203,14 @@ const WORD_VERTEX_SHADER = `
     vec3 across = normalize(cross(faceNormal, tangent));
     float normalScale = mix(1.4, 4.0 + hash(instanceId + 173.0) * 4.0, isHero) * (1.0 - flight) + flight;
     vec2 localPosition = position.xy * aSurface.xy * normalScale;
+    if (aColorPart.w < 0.5) localPosition.y *= wordWidth;
     vec3 wordPosition = flightPosition + tangent * localPosition.x + across * localPosition.y;
     vAtlasUv = aAtlasRect.xy + uv * aAtlasRect.zw;
     vColor = aColorPart.rgb;
     vU = aSurface.z;
     vV = aSurface.w;
     vPart = aColorPart.w;
-    vPetalBrightness = aShade.x;
+    vPetalBrightness = 0.96 + hash(aShade.x + 41.0) * 0.08;
     vWordBrightness = aShade.y;
     vFleck = aShade.z;
     vNormal = faceNormal;
@@ -326,12 +400,21 @@ function FlowerWords({ atlas }) {
     up: new Vector3(),
     viewSize: new Vector3(1, 1, 0),
   }), []);
+  const petalUniforms = useMemo(() => ({
+    petalHinges: PETALS.map(({ hinge, layerIndex }) => new Vector4(hinge.x, hinge.y, hinge.z, layerIndex)),
+    petalAxes: PETALS.map(({ axis, outerIndex }) => new Vector4(axis.x, axis.y, axis.z, outerIndex)),
+    petalMotion: PETALS.map(({ closedAngle, openAngle, delay, speed }) => (
+      new Vector4(closedAngle, openAngle, delay, speed)
+    )),
+    petalShape: PETALS.map(({ length, width, twist, angle }) => new Vector4(length, width, twist, angle)),
+  }), []);
   const material = useMemo(() => new ShaderMaterial({
     uniforms: {
       map: { value: atlas.texture },
       progress: { value: 0 },
       time: { value: 0 },
       bloom: { value: 0 },
+      ...Object.fromEntries(Object.entries(petalUniforms).map(([name, value]) => [name, { value }])),
       whiteColor: { value: themeColors.white },
       brownColor: { value: themeColors.disc },
       cameraPositionWorld: { value: cameraVectors.position },
@@ -346,7 +429,7 @@ function FlowerWords({ atlas }) {
     depthWrite: true,
     depthFunc: LessDepth,
     side: DoubleSide,
-  }), [atlas, cameraVectors, themeColors]);
+  }), [atlas, cameraVectors, petalUniforms, themeColors]);
   const viewport = useThree((state) => state.viewport);
   const { camera, size } = useThree();
   const scale = getFlowerScale(viewport.width, viewport.height);
@@ -470,7 +553,6 @@ export function createWordGeometry(points, atlasPhrases) {
   const positions = new Float32Array(points.length * 4);
   const directions = new Float32Array(points.length * 3);
   const normals = new Float32Array(points.length * 3);
-  const closedPositions = new Float32Array(points.length * 4);
   const closedDirections = new Float32Array(points.length * 3);
   const closedNormals = new Float32Array(points.length * 3);
   const surfaceData = new Float32Array(points.length * 4);
@@ -485,12 +567,6 @@ export function createWordGeometry(points, atlasPhrases) {
     positions.set([point.position.x, point.position.y, point.position.z, index], index * 4);
     directions.set([point.direction.x, point.direction.y, point.direction.z], index * 3);
     normals.set([point.normal.x, point.normal.y, point.normal.z], index * 3);
-    closedPositions.set([
-      point.closedPosition.x,
-      point.closedPosition.y,
-      point.closedPosition.z,
-      point.closedPosition.w,
-    ], index * 4);
     closedDirections.set([point.closedDirection.x, point.closedDirection.y, point.closedDirection.z], index * 3);
     closedNormals.set([point.closedNormal.x, point.closedNormal.y, point.closedNormal.z], index * 3);
     surfaceData.set([wordSize.width, wordSize.height, point.u, point.v], index * 4);
@@ -503,7 +579,7 @@ export function createWordGeometry(points, atlasPhrases) {
     themeColors[point.part].toArray(colorParts, index * 4);
     colorParts[index * 4 + 3] = partNumber(point.part);
     shades.set([
-      0.96 + stableVariation(point.petalNumber + 41) * 0.08,
+      point.part === 'petal' ? point.petalNumber : -1,
       0.96 + stableVariation(index + 107) * 0.08,
       point.part === 'disc' && stableVariation(index + 821) > 0.79 ? 1 : 0,
       point.startTime,
@@ -513,7 +589,6 @@ export function createWordGeometry(points, atlasPhrases) {
   setInstanceAttribute(geometry, 'aPosition', positions, 4);
   setInstanceAttribute(geometry, 'aDirection', directions, 3);
   setInstanceAttribute(geometry, 'aNormal', normals, 3);
-  setInstanceAttribute(geometry, 'aClosedPosition', closedPositions, 4);
   setInstanceAttribute(geometry, 'aClosedDirection', closedDirections, 3);
   setInstanceAttribute(geometry, 'aClosedNormal', closedNormals, 3);
   setInstanceAttribute(geometry, 'aSurface', surfaceData, 4);

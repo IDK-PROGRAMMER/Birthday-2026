@@ -28,22 +28,17 @@ test('uploads 22,000 instances with fresh instance attributes', () => {
   const geometry = createWordGeometry(points, atlasPhrases);
 
   expect(geometry.instanceCount).toBe(22000);
-  expect(Object.keys(geometry.attributes)).toHaveLength(12);
+  expect(Object.keys(geometry.attributes)).toHaveLength(11);
   expect(Object.keys(geometry.attributes).length).toBeLessThanOrEqual(12);
-  expect(geometry.getAttribute('aClosedPosition').itemSize).toBe(4);
+  expect(geometry.getAttribute('aShade').itemSize).toBe(4);
   const outerPetalIndex = points.findIndex(({ part, petalNumber }) => part === 'petal' && petalNumber === 0);
   const innerPetalIndex = points.findIndex(({ part, petalNumber }) => part === 'petal' && petalNumber === 13);
-  const outerBloomStart = geometry.getAttribute('aClosedPosition').getW(outerPetalIndex);
-  const innerBloomStart = geometry.getAttribute('aClosedPosition').getW(innerPetalIndex);
-  expect(outerBloomStart).toBeGreaterThanOrEqual(6);
-  expect(outerBloomStart).toBeLessThan(6.15);
-  expect(innerBloomStart).toBeGreaterThan(outerBloomStart);
-  expect(innerBloomStart).toBeLessThanOrEqual(7.5);
+  expect(geometry.getAttribute('aShade').getX(outerPetalIndex)).toBe(0);
+  expect(geometry.getAttribute('aShade').getX(innerPetalIndex)).toBe(13);
   for (const attributeName of [
     'aPosition',
     'aDirection',
     'aNormal',
-    'aClosedPosition',
     'aClosedDirection',
     'aClosedNormal',
     'aSurface',

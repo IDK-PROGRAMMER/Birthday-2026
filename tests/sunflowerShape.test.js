@@ -1,7 +1,13 @@
 import { PerspectiveCamera, Vector3 } from 'three';
 import { expect, test } from 'vitest';
 import { getFlowerScale, SUNFLOWER_CAMERA } from '../src/components/Sunflower';
-import { createSunflowerShape } from '../src/lib/sunflowerShape';
+import {
+  createPetalData,
+  createSunflowerShape,
+  getPetalAngleAt,
+  PETALS,
+  rotatePointAroundHinge,
+} from '../src/lib/sunflowerShape';
 
 test('returns 22,000 surface points across all four flower parts', () => {
   const points = createSunflowerShape('shape-check');
@@ -9,13 +15,12 @@ test('returns 22,000 surface points across all four flower parts', () => {
 
   expect(points).toHaveLength(22000);
   expect(counts).toEqual({ petal: 11100, disc: 3300, stem: 2640, leaf: 3960, sepal: 1000 });
-  expect(points.every(({ position, direction, normal, closedPosition, closedDirection, closedNormal, startTime, u, v, petalNumber, language }) => (
-    position && direction && closedPosition && closedDirection && closedNormal
+  expect(points.every(({ position, direction, normal, closedDirection, closedNormal, startTime, u, v, petalNumber, language }) => (
+    position && direction && closedDirection && closedNormal
     && Number.isFinite(startTime) && Number.isFinite(u) && Number.isFinite(v)
     && Object.values(position).every(Number.isFinite)
     && Object.values(direction).every(Number.isFinite)
     && Object.values(normal).every(Number.isFinite)
-    && Object.values(closedPosition).every(Number.isFinite)
     && Object.values(closedDirection).every(Number.isFinite)
     && Object.values(closedNormal).every(Number.isFinite)
     && Number.isInteger(petalNumber) && Number.isInteger(language)
@@ -42,26 +47,66 @@ test('stages arrivals from the bottom of the stem through leaves, disc and petal
   expect(Math.max(...petals.map(({ startTime }) => startTime))).toBeLessThanOrEqual(6);
 });
 
-test('keeps the closed bud between 30% and 50% of the open head width', () => {
-  const petals = createSunflowerShape(42).filter(({ part }) => part === 'petal');
-  const openXs = petals.map(({ position }) => position.x);
-  const closedXs = petals.map(({ closedPosition }) => closedPosition.x);
-  const openWidth = Math.max(...openXs) - Math.min(...openXs);
-  const closedWidth = Math.max(...closedXs) - Math.min(...closedXs);
+test('centres the petal hinges within five percent of the disc axis and stem top', () => {
+  const hingeCenter = PETALS.reduce((center, { hinge }) => ({
+    x: center.x + hinge.x / PETALS.length,
+    y: center.y + hinge.y / PETALS.length,
+    z: center.z + hinge.z / PETALS.length,
+  }), { x: 0, y: 0, z: 0 });
+  const headRadius = 0.54 + 1.45;
+  const stemTop = { x: 0, y: -0.18, z: 0 };
 
-  expect(closedWidth / openWidth).toBeGreaterThanOrEqual(0.3);
-  expect(closedWidth / openWidth).toBeLessThanOrEqual(0.5);
+  expect(Math.hypot(hingeCenter.x, hingeCenter.y)).toBeLessThan(headRadius * 0.05);
+  expect(Math.hypot(hingeCenter.x - stemTop.x, hingeCenter.y - stemTop.y, hingeCenter.z)).toBeLessThan(headRadius * 0.05);
 });
 
-test('gives every closed position four finite components including its bloom delay', () => {
-  const points = createSunflowerShape(23);
+test('has unit hinge axes and deterministic petal data', () => {
+  expect(PETALS).toHaveLength(21);
+  expect(PETALS.every(({ axis }) => Math.abs(Math.hypot(axis.x, axis.y, axis.z) - 1) < 1e-10)).toBe(true);
+  expect(createPetalData(91)).toEqual(createPetalData(91));
+  expect(createPetalData(91)).not.toEqual(createPetalData(92));
+});
 
-  expect(points.every(({ closedPosition }) => (
-    Object.values(closedPosition).length === 4
-    && Object.values(closedPosition).every(Number.isFinite)
-  ))).toBe(true);
-  expect(points.filter(({ part }) => part !== 'petal')
-    .every(({ closedPosition }) => closedPosition.w === 0)).toBe(true);
+test('hinge rotation preserves a point distance from its hinge', () => {
+  const petal = PETALS[0];
+  const point = { x: 1.7, y: 0.8, z: 0.2 };
+  const rotated = rotatePointAroundHinge(point, petal.hinge, petal.axis, 0.73);
+  const distance = (value) => Math.hypot(value.x - petal.hinge.x, value.y - petal.hinge.y, value.z - petal.hinge.z);
+
+  expect(distance(rotated)).toBeCloseTo(distance(point), 10);
+});
+
+test('each petal tip moves farther from the disc axis as it opens', () => {
+  const points = createSunflowerShape(1).filter(({ part }) => part === 'petal');
+
+  PETALS.forEach((petal) => {
+    const tip = points.filter(({ petalNumber }) => petalNumber === petal.petalNumber)
+      .reduce((farthest, point) => (point.u > farthest.u ? point : farthest));
+    const closedTip = rotatePointAroundHinge(
+      tip.position,
+      petal.hinge,
+      petal.axis,
+      petal.closedAngle - petal.openAngle,
+    );
+    const openDistance = Math.hypot(tip.position.x, tip.position.y);
+    const closedDistance = Math.hypot(closedTip.x, closedTip.y);
+
+    expect(closedDistance, `petal ${petal.petalNumber}`).toBeLessThan(openDistance);
+  });
+});
+
+test('keeps a six degree inner-to-outer angle gap at 50 bloom times', () => {
+  const innerPetals = PETALS.filter(({ layer }) => layer === 'inner');
+  const sixDegrees = (6 * Math.PI) / 180;
+
+  for (let sample = 0; sample < 50; sample += 1) {
+    const elapsed = (sample / 49) * 10.2;
+    innerPetals.forEach((petal) => {
+      const innerAngle = getPetalAngleAt(PETALS, petal.petalNumber, elapsed, 0.6);
+      const outerAngle = getPetalAngleAt(PETALS, petal.outerIndex, elapsed, 0.6);
+      expect(innerAngle).toBeLessThanOrEqual(outerAngle - sixDegrees + 1e-10);
+    });
+  }
 });
 
 test('fits the point bounds inside the starting phone camera view', () => {

@@ -15,7 +15,6 @@ const PART_COUNTS = {
 
 const PETAL_BASE_RADIUS = 0.54;
 const HEAD_RADIUS = PETAL_BASE_RADIUS + PETAL_LAYERS[0].length;
-const CLOSED_BUD_RADIUS = HEAD_RADIUS * 0.4;
 const STEM_LENGTH = HEAD_RADIUS * 4;
 const STEM_RADIUS = HEAD_RADIUS * 0.03;
 const STEM_CURVE = STEM_RADIUS * 2;
@@ -24,12 +23,16 @@ const PETAL_COUNTS = [
   ...Array(9).fill(Math.floor(11100 / 21)),
 ];
 
+/** Seeded hinge and motion data shared by the shader's 21 petal instances. */
+export const PETALS = createPetalData();
+
 /** Return a repeatable set of surface points for a layered sunflower. */
 export function createSunflowerShape(seed = 1) {
   const random = createRandom(seed);
   const points = [];
+  const petals = createPetalData(seed);
 
-  addPetals(points, random);
+  addPetals(points, random, petals);
   addDisc(points);
   addStem(points, random);
   addLeaves(points, random);
@@ -41,42 +44,131 @@ export function createSunflowerShape(seed = 1) {
   }));
 }
 
-function addPetals(points, random) {
+function addPetals(points, random, petals) {
+  petals.forEach((petal) => {
+    const layer = PETAL_LAYERS[petal.layerIndex];
+    const pointCount = PETAL_COUNTS[petal.petalNumber];
+    const variation = 0.94 + random() * 0.12;
+    const twist = (random() * 2 - 1) * 0.1;
+    addLeafSurface({
+      points,
+      pointCount,
+      random,
+      angle: petal.angle,
+      base: { x: 0, y: 0, z: 0 },
+      baseRadius: PETAL_BASE_RADIUS,
+      length: layer.length * variation,
+      width: layer.width * variation,
+      rise: layer.rise,
+      curl: 0.11 * variation,
+      twist,
+      cup: 0.12,
+      bowl: 0.14,
+      part: 'petal',
+      petalNumber: petal.petalNumber,
+      jitter: 0.002,
+    });
+  });
+}
+
+export function createPetalData(seed = 1) {
+  const geometryRandom = createRandom(seed);
+  const motionRandom = createRandom(`${seed}:petals`);
+  const petalRecords = [];
+  const ranksByLayer = PETAL_LAYERS.map(({ count }) => goldenAngleRanks(count));
   let petalNumber = 0;
 
   PETAL_LAYERS.forEach((layer, layerIndex) => {
-    const pointsPerPetal = PETAL_COUNTS.slice(
-      petalNumber,
-      petalNumber + layer.count,
-    );
-
-    pointsPerPetal.forEach((pointCount, layerPetalIndex) => {
-      const variation = 0.94 + random() * 0.12;
+    for (let layerPetalIndex = 0; layerPetalIndex < layer.count; layerPetalIndex += 1) {
+      const variation = 0.94 + geometryRandom() * 0.12;
+      const twist = (geometryRandom() * 2 - 1) * 0.1;
       const angle = layer.baseAngle + (layerPetalIndex / layer.count) * Math.PI * 2;
-      const twist = (random() * 2 - 1) * 0.1;
-      addLeafSurface({
-        points,
-        pointCount,
-        random,
+      const layerRank = ranksByLayer[layerIndex][layerPetalIndex];
+      const radial = { x: Math.cos(angle), y: Math.sin(angle), z: 0 };
+      const axis = normalize({ x: -radial.y, y: radial.x, z: 0 });
+      const nearestOuterIndex = layerIndex === 0
+        ? petalNumber
+        : Math.round(angle / (Math.PI * 2 / PETAL_LAYERS[0].count)) % PETAL_LAYERS[0].count;
+      const nominalOpenAngle = layerIndex === 0 ? 70 : 42;
+      const nominalClosedAngle = layerIndex === 0 ? 14 : 8;
+      const delayJitter = randomBetween(motionRandom, -0.15, 0.15);
+      const delayBase = layerIndex === 0 ? 6 : 7.15;
+
+      petalRecords.push({
+        petalNumber,
+        layer: layerIndex === 0 ? 'outer' : 'inner',
+        layerIndex,
+        layerRank,
         angle,
-        base: { x: 0, y: 0, z: 0 },
-        baseRadius: PETAL_BASE_RADIUS,
+        hinge: {
+          x: PETAL_BASE_RADIUS * radial.x,
+          y: PETAL_BASE_RADIUS * radial.y - 0.09,
+          z: 0,
+        },
+        axis,
+        closedAngle: radians(nominalClosedAngle),
+        openAngle: radians(nominalOpenAngle + randomBetween(motionRandom, -4, 4)),
+        delay: delayBase + layerRank * 0.05 + delayJitter,
+        delayBase,
+        delayJitter,
+        speed: randomBetween(motionRandom, 0.9, 1.1),
+        outerIndex: nearestOuterIndex,
         length: layer.length * variation,
         width: layer.width * variation,
-        rise: layer.rise,
-        curl: 0.11 * variation,
         twist,
-        cup: 0.12,
-        bowl: 0.14,
-        part: 'petal',
-        petalNumber,
-        jitter: 0.002,
+        curl: 0.11 * variation,
       });
+      for (let pointIndex = 0; pointIndex < PETAL_COUNTS[petalNumber]; pointIndex += 1) geometryRandom();
       petalNumber += 1;
-    });
-
-    if (layerIndex === 0) petalNumber = layer.count;
+    }
   });
+
+  PETAL_LAYERS.forEach((_, layerIndex) => {
+    const rankedPetals = petalRecords.filter(({ layerIndex: petalLayer }) => petalLayer === layerIndex)
+      .sort((first, second) => first.layerRank - second.layerRank);
+    let previousDelay = -Infinity;
+    rankedPetals.forEach((petal) => {
+      petal.delay = Math.max(
+        petal.delayBase + petal.layerRank * 0.05 + petal.delayJitter,
+        previousDelay + 0.001,
+      );
+      delete petal.delayBase;
+      delete petal.delayJitter;
+      previousDelay = petal.delay;
+    });
+  });
+
+  return petalRecords;
+}
+
+export function getPetalAngleAt(petals, petalNumber, elapsed, u, breathing = 0) {
+  const petal = petals[petalNumber];
+  const progress = easeInOutCubic(clampUnit(
+    ((elapsed - petal.delay - 0.35 * u) * petal.speed) / 2.2,
+  ));
+  const curled = radians(12) * u ** 2 * progress * (1 - progress);
+  let angle = petal.closedAngle + (petal.openAngle - petal.closedAngle) * progress + curled + breathing;
+
+  if (petal.layerIndex === 1) {
+    const outerAngle = getPetalAngleAt(petals, petal.outerIndex, elapsed, u, breathing);
+    angle = Math.min(angle, outerAngle - radians(6));
+  }
+
+  return angle;
+}
+
+export function rotatePointAroundHinge(point, hinge, axis, angle) {
+  const offset = { x: point.x - hinge.x, y: point.y - hinge.y, z: point.z - hinge.z };
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  const axisDotOffset = dot(axis, offset);
+  const cross = crossProduct(axis, offset);
+
+  return {
+    x: hinge.x + offset.x * cosine + cross.x * sine + axis.x * axisDotOffset * (1 - cosine),
+    y: hinge.y + offset.y * cosine + cross.y * sine + axis.y * axisDotOffset * (1 - cosine),
+    z: hinge.z + offset.z * cosine + cross.z * sine + axis.z * axisDotOffset * (1 - cosine),
+  };
 }
 
 function addDisc(points) {
@@ -91,12 +183,6 @@ function addDisc(points) {
 
     points.push({
       position: { x: radius * Math.cos(angle), y: radius * Math.sin(angle), z: bowl },
-      closedPosition: {
-        x: radius * Math.cos(angle) * 0.15,
-        y: 0.55 + radius * Math.sin(angle) * 0.15,
-        z: radius * Math.sin(angle) * 0.15,
-        w: 0,
-      },
       direction: normalize({ x: -Math.sin(angle), y: Math.cos(angle), z: 0 }),
       normal: normalize({ x: -edgeSlope * Math.cos(angle), y: -edgeSlope * Math.sin(angle), z: 1 }),
       closedDirection: normalize({ x: -Math.sin(angle), y: 0, z: Math.cos(angle) }),
@@ -130,7 +216,6 @@ function addStem(points, random) {
           y: -0.18 - u * STEM_LENGTH,
           z: radialZ,
         },
-        closedPosition: { x: centerX + radialX, y: -0.18 - u * STEM_LENGTH, z: radialZ, w: 0 },
         direction: normalize({ x: slopeX, y: -STEM_LENGTH, z: 0 }),
         normal: normalize({ x: Math.cos(angle), y: 0, z: Math.sin(angle) }),
         closedDirection: normalize({ x: slopeX, y: -STEM_LENGTH, z: 0 }),
@@ -260,13 +345,10 @@ function addLeafSurface({
         z,
       };
     const direction = normalize({ x: tangentX, y: tangentY, z: rise * Math.PI * 0.72 * Math.cos(u * Math.PI * 0.72) });
-    const closedPose = part === 'petal'
-      ? getClosedPetalPose(angle, u, v, petalNumber)
-      : { position: { ...position, w: 0 }, direction, normal };
+    const closedPose = { direction, normal };
 
     points.push({
       position,
-      closedPosition: closedPose.position,
       direction,
       normal,
       closedDirection: closedPose.direction,
@@ -278,30 +360,6 @@ function addLeafSurface({
       petalNumber,
     });
   }
-}
-
-function getClosedPetalPose(angle, u, v, petalNumber) {
-  const radialShape = Math.sqrt(Math.max(0, 1 - ((u - 0.45) / 0.55) ** 2));
-  const radius = CLOSED_BUD_RADIUS * radialShape;
-  const around = angle + v * 0.25;
-  const bloomDelay = 6 + (petalNumber < 13 ? 0 : 0.15 + ((petalNumber - 13) / 7) * 1.2)
-    + stableVariation(petalNumber + 1901) * 0.15;
-
-  return {
-    position: {
-      x: radius * Math.cos(around),
-      y: -0.28 + u * 1.85,
-      z: radius * Math.sin(around),
-      w: bloomDelay,
-    },
-    direction: { x: 0, y: 1, z: 0 },
-    normal: { x: Math.cos(around), y: 0, z: Math.sin(around) },
-  };
-}
-
-function stableVariation(value) {
-  const sample = Math.sin(value * 127.1 + 311.7) * 43758.5453;
-  return sample - Math.floor(sample);
 }
 
 function getArrivalStartTime(part, u) {
@@ -343,6 +401,36 @@ function clampUnit(value) {
 function normalize(vector) {
   const magnitude = Math.hypot(vector.x, vector.y, vector.z);
   return { x: vector.x / magnitude, y: vector.y / magnitude, z: vector.z / magnitude };
+}
+
+function radians(degrees) {
+  return (degrees * Math.PI) / 180;
+}
+
+function goldenAngleRanks(count) {
+  const order = Array.from({ length: count }, (_, index) => index)
+    .sort((first, second) => (
+      ((first * GOLDEN_ANGLE) % (Math.PI * 2)) - ((second * GOLDEN_ANGLE) % (Math.PI * 2))
+    ));
+  const ranks = Array(count);
+  order.forEach((petalIndex, rank) => { ranks[petalIndex] = rank; });
+  return ranks;
+}
+
+function easeInOutCubic(value) {
+  return value < 0.5 ? 4 * value ** 3 : 1 - ((-2 * value + 2) ** 3) / 2;
+}
+
+function dot(first, second) {
+  return first.x * second.x + first.y * second.y + first.z * second.z;
+}
+
+function crossProduct(first, second) {
+  return {
+    x: first.y * second.z - first.z * second.y,
+    y: first.z * second.x - first.x * second.z,
+    z: first.x * second.y - first.y * second.x,
+  };
 }
 
 function randomBetween(random, minimum, maximum) {
